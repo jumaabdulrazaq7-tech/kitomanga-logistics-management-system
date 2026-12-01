@@ -4,3 +4,15 @@ project_id = "kitomanga-logistics"
 # This function verifies its own expiring, revocable connection token.
 # It does not accept Supabase user JWTs as agent credentials.
 verify_jwt = false
+
+# These functions verify the caller themselves (password check or
+# auth.getUser on the bearer token), so the gateway JWT check is off. This also
+# lets the browser call staff-login with a non-JWT publishable key.
+[functions.staff-login]
+verify_jwt = false
+
+[functions.staff-admin]
+verify_jwt = false
+
+[functions.complete-password-change]
+verify_jwt = false

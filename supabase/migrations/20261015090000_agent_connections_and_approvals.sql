@@ -239,4 +239,8 @@ end $$;
 revoke all on function public.guard_agent_owner_permissions(),public.agent_has_permission(uuid,text),public.agent_is_admin(uuid),public.create_agent_connection(text,text,timestamptz),public.revoke_agent_connection(uuid),public.agent_api_request(text,text,jsonb,uuid),public.decide_agent_proposal(uuid,boolean,text) from public,anon,authenticated;
 grant execute on function public.agent_has_permission(uuid,text),public.agent_is_admin(uuid),public.create_agent_connection(text,text,timestamptz),public.revoke_agent_connection(uuid),public.decide_agent_proposal(uuid,boolean,text) to authenticated;
 grant execute on function public.agent_api_request(text,text,jsonb,uuid) to service_role;
+insert into supabase_migrations.schema_migrations (version, name)
+values ('20261015090000', 'agent_connections_and_approvals')
+on conflict (version) do nothing;
+
 commit;
