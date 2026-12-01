@@ -6,6 +6,19 @@ import path from 'node:path'
 // Vite config — https://vitejs.dev/config/
 // KITOMANGA LOGISTICS Management System. This is an internal staff app, so
 // the production build ships a robots.txt that keeps it out of search engines.
+// The Vercel Marketplace Supabase integration provides NEXT_PUBLIC_* names.
+// Map only the two browser-safe values (URL + publishable key) onto the VITE_*
+// names the app reads. Server secrets (service role, Postgres) are never mapped.
+const PUBLIC_ENV_ALIASES: Array<[string, string[]]> = [
+  ['VITE_SUPABASE_URL', ['NEXT_PUBLIC_SUPABASE_URL']],
+  ['VITE_SUPABASE_PUBLISHABLE_KEY', ['NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY']],
+]
+for (const [target, sources] of PUBLIC_ENV_ALIASES) {
+  if (process.env[target]) continue
+  const value = sources.map((s) => process.env[s]).find(Boolean)
+  if (value) process.env[target] = value
+}
+
 export default defineConfig(({ mode }) => {
   const emitSourcemaps = mode === 'development'
 
