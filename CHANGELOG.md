@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Website tracking
+- New migration `20261201120000_website_public_tracking.sql` adds
+  `get_public_shipment_tracking(lookup_tracking_number)` for the company
+  website's `/tracking` page. It returns only tracking number, status, origin,
+  destination, shipment method, received date, latest update and a milestone
+  timeline. No customer, price, payment, invoice or internal-note data; voided
+  shipments are hidden; anon still has no table access.
+- `pnpm test:db:website-tracking` covers the projection and access rules.
+
 ## 1.0.0 — 2026-12-01 — KITOMANGA LOGISTICS Management System
 
 First release as an independent KITOMANGA LOGISTICS platform, derived from an
