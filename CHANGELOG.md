@@ -1,0 +1,81 @@
+# Changelog
+
+## 1.0.0 — 2026-12-01 — KITOMANGA LOGISTICS Management System
+
+First release as an independent KITOMANGA LOGISTICS platform, derived from an
+existing cargo management codebase. All working modules and workflows were
+preserved; nothing was rebuilt from scratch.
+
+### Branding
+- Company name **KITOMANGA LOGISTICS**, short name **KITOMANGA**, system prefix **KML**.
+- Official logo added (transparent PNG generated from the supplied file; emblem
+  mark; favicons; PWA icons 192/512/maskable; apple-touch icon).
+- New login page: white logo plate on brand navy, verified website tagline and
+  services, no decorative glows or route art.
+- Sidebar: logo mark + name, collapsible; Modal, item details, staff
+  credentials text, public tracking header, page title, manifest, service
+  worker cache name all rebranded.
+- Package renamed `kitomanga-logistics-management-system`; Supabase
+  `project_id` `kitomanga-logistics`.
+- All previous-brand references, domains, admin emails, production project
+  URL and demo data removed.
+
+### Theme
+- Central tokens in `src/index.css`: `--kml-primary #023A99` (logo blue),
+  `--kml-secondary #D90714` (logo red), `--kml-navy #022B6F` (website theme),
+  `--kml-text #10243D`, `--kml-bg #F4F7FB`; Tailwind `navy-*` (brand blue) and
+  `cargo-*` (brand red) scales redefined.
+- Hardcoded colours in components replaced with tokens; gradients reduced to
+  solid brand colours.
+- Company Settings colours applied at runtime (`src/lib/theme.ts`) and on PDFs.
+
+### Documents
+- Invoice: brand header colours, verified contact lines (blank fields omitted),
+  payment information block (bank, SWIFT, IBAN, instructions), invoice footer
+  and terms, signature lines (authorised / customer).
+- Receipt: now **A4** (was A5), brand header, receipt footer and terms,
+  signature lines (cashier / customer).
+- Shipping label (152×101 mm, unchanged size): navy band with logo on a white
+  plate, red accent rule, blue service badge.
+- Packing list: brand header, packing-list footer.
+- Item stickers use the logo configured in settings.
+- All documents keep one verification QR code.
+
+### Document numbering (server-side, concurrency-safe)
+- New migration `20261201090000_kml_document_numbering_and_settings.sql`.
+- `KML-SHP-YYYYMMDD-0001`, `KML-INV-YYYYMMDD-0001` (same suffix as shipment),
+  `KML-RCP-YYYYMMDD-0001`, `KML-PL-YYYYMMDD-0001`, `KML-CUS-0001`; `KML-GRN`
+  reserved. Prefixes and date time zone configurable; validated by CHECK constraints.
+- Packing-list and customer numbers assigned by triggers and immutable.
+- Browser-side number generators removed.
+
+### Company settings
+- Schema now contains every column the app uses (21 were missing), plus
+  invoice/receipt/GRN/customer prefixes, time zone, payment methods, branches
+  and notification preferences; default row created.
+- New tabs: **Branding** (logo upload ≤300 KB, colours), **Documents &
+  Numbering** (prefixes with live preview, payment methods, bank details,
+  footers); Company tab gains contacts, registration, Dubai/Tanzania offices,
+  branches and notification preferences.
+- Payment-method dropdowns read from settings.
+
+### Security
+- Company settings writes restricted to Admins in RLS (was Admin + Manager);
+  all changes recorded in `company_settings_audit`.
+- Edge Functions: CORS origin configurable via `ALLOWED_ORIGIN`; password-reset
+  redirect via `APP_URL` instead of a hardcoded domain.
+- `.env.example` documents that only the publishable key may be used in the browser.
+- Netlify security headers; `robots.txt` and `noindex` for the internal app.
+
+### Tooling and tests
+- Figma Make build plugins removed from `vite.config.ts`.
+- `oxlint` added (`pnpm lint`); `pnpm check` runs everything.
+- New `supabase/tests/documentNumbering.test.mjs` (13 PostgreSQL checks)
+  replaces the previous brand-specific numbering test.
+- New `scripts/e2e` browser checks driving the real UI against all
+  migrations in in-memory PostgreSQL (synthetic data only).
+
+### Documentation
+- README, DEPLOYMENT, EXTERNAL_CREDENTIALS, OWNER_CONFIRMATION, MODULE_AUDIT,
+  TESTING_REPORT, rewritten `supabase/README.md`; agent docs and n8n templates
+  use placeholders instead of a real project URL.

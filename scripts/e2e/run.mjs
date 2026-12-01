@@ -1,0 +1,232 @@
+// Automated browser check against the local PGlite-backed emulation.
+// Usage: pnpm e2e   (builds with a fake backend URL, serves dist/, drives Chromium)
+import { createRequire } from 'node:module'
+import { execSync as sh } from 'node:child_process'
+
+// Playwright is used from the machine's global install (not a project
+// dependency) so it matches the locally installed Chromium.
+async function loadPlaywright() {
+  try { return await import('playwright') } catch {
+    const globalRoot = sh('npm root -g').toString().trim()
+    return createRequire(globalRoot + '/')('playwright')
+  }
+}
+const { chromium } = await loadPlaywright()
+import { spawn, execSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createBackend, ADMIN_EMAIL } from './localBackend.mjs'
+
+const root = path.resolve(import.meta.dirname, '../..')
+const outDir = process.env.E2E_OUT || path.join(root, 'test-results/e2e')
+fs.mkdirSync(outDir, { recursive: true })
+const BACKEND = 'https://kml-backend.test'
+const PORT = 4179
+
+execSync('pnpm exec vite build --outDir dist-e2e --emptyOutDir', {
+  cwd: root, stdio: 'inherit',
+  env: { ...process.env, VITE_SUPABASE_URL: BACKEND, VITE_SUPABASE_PUBLISHABLE_KEY: 'local-test-publishable-key' },
+})
+const server = spawn('pnpm', ['exec', 'vite', 'preview', '--outDir', 'dist-e2e', '--port', String(PORT), '--strictPort'], { cwd: root, stdio: 'ignore', env: { ...process.env, PORT: String(PORT) } })
+await new Promise(resolve => setTimeout(resolve, 2500))
+
+const backend = await createBackend()
+const browser = await chromium.launch()
+const results = []
+const consoleErrors = []
+const record = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}${detail ? ` — ${detail}` : ''}`) }
+const step = async (name, fn) => { try { await fn(); record(name, true) } catch (error) { record(name, false, error.message.split('\n')[0]); try { await pageRef?.keyboard.press('Escape'); await pageRef?.screenshot({ path: path.join(outDir, `fail-${results.length}.png`) }) } catch {} } }
+let pageRef
+
+async function newPage(viewport) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1 })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()) })
+  page.on('pageerror', error => consoleErrors.push(error.message))
+  await page.route(`${BACKEND}/**`, async route => {
+    const req = route.request()
+    const res = await backend.handle(req.method(), req.url(), req.headers(), req.postData())
+    await route.fulfill({ status: res.status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'content-range': '0-0/*' }, body: res.body === null ? '' : JSON.stringify(res.body) })
+  })
+  // Google Fonts may be unreachable in CI; don't let it block rendering.
+  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
+  return { context, page }
+}
+
+const shot = (page, name) => page.screenshot({ path: path.join(outDir, `${name}.png`), fullPage: false })
+
+try {
+  const { page } = await newPage({ width: 1440, height: 900 })
+  pageRef = page
+  await page.goto(`http://localhost:${PORT}/`)
+
+  await step('login page shows KITOMANGA branding and no TCAST text', async () => {
+    await page.getByRole('heading', { name: 'Welcome Back' }).waitFor()
+    const text = await page.locator('body').innerText()
+    if (/tcast/i.test(text)) throw new Error('TCAST text found on login page')
+    if (!text.includes('KITOMANGA')) throw new Error('KITOMANGA not shown')
+    if (!(await page.title()).includes('KITOMANGA')) throw new Error(`title: ${await page.title()}`)
+    await shot(page, '01-login-desktop')
+  })
+
+  await step('wrong password is rejected with a clear message', async () => {
+    await page.fill('#login-identifier', ADMIN_EMAIL)
+    await page.fill('#login-password', 'wrong-password')
+    await page.click('button[type=submit]')
+    await page.getByRole('alert').waitFor()
+  })
+
+  await step('staff can sign in and reach the dashboard', async () => {
+    await page.fill('#login-password', 'Demo-Passw0rd!')
+    await page.click('button[type=submit]')
+    await page.locator('.desktop-topbar').getByText('Dashboard').first().waitFor({ timeout: 15000 })
+    await page.waitForTimeout(800)
+    await shot(page, '02-dashboard-desktop')
+  })
+
+  const nav = async label => { await page.locator('aside').getByRole('button', { name: label, exact: true }).click(); await page.waitForTimeout(600) }
+
+  await step('shipments list shows server-assigned KML-SHP numbers', async () => {
+    await nav('Shipments')
+    await page.getByText(/KML-SHP-\d{8}-0001/).first().waitFor()
+    await shot(page, '03-shipments')
+  })
+
+  await step('shipment detail opens with items and payment', async () => {
+    await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
+    await page.waitForTimeout(800)
+    await page.getByText(/KML-INV-\d{8}-0001|KML-RCP-\d{8}-0001/).first().waitFor()
+    await shot(page, '04-shipment-detail')
+  })
+
+  await step('customers list shows KML-CUS numbers', async () => {
+    await nav('Customers')
+    await page.getByText('Demo Customer One').first().waitFor()
+    const text = await page.locator('main').innerText()
+    if (!/KML-CUS-0001/.test(text)) throw new Error('customer number not visible')
+    await shot(page, '05-customers')
+  })
+
+  await step('new customer can be registered and gets the next KML-CUS number', async () => {
+    await page.getByRole('button', { name: /add customer|new customer/i }).first().click()
+    const dialog = page.getByRole('dialog')
+    await dialog.waitFor()
+    const inputs = dialog.locator('input')
+    await inputs.nth(0).fill('Demo Customer Three')
+    for (let i = 1; i < await inputs.count(); i++) {
+      const type = await inputs.nth(i).getAttribute('type')
+      const placeholder = (await inputs.nth(i).getAttribute('placeholder')) || ''
+      if (type === 'email') continue
+      if (/phone|\+255/i.test(placeholder)) await inputs.nth(i).fill('+255 700 000 003')
+      else if (!(await inputs.nth(i).inputValue())) await inputs.nth(i).fill('Synthetic')
+    }
+    const city = dialog.locator('select').first()
+    await city.selectOption({ index: 1 })
+    await dialog.getByRole('button', { name: /save|add|create/i }).last().click()
+    await page.getByText('KML-CUS-0003').first().waitFor({ timeout: 8000 })
+  })
+
+  await step('payments page lists KML-RCP receipts', async () => {
+    await nav('Payments')
+    await page.getByText(/KML-RCP-\d{8}-0001/).first().waitFor()
+    await shot(page, '06-payments')
+  })
+
+  await step('packing list can be created with a KML-PL number', async () => {
+    await nav('Packing Lists')
+    await shot(page, '07-packing-lists')
+    await page.getByRole('button', { name: 'New Packing List' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.locator('input').first().fill('Synthetic sea batch')
+    await dialog.locator('input').first().press('Enter')
+    await page.getByText(/KML-PL-\d{8}-0001/).first().waitFor({ timeout: 8000 })
+  })
+
+  await step('company settings save to the real schema (all tabs)', async () => {
+    await nav('Company Settings')
+    await page.getByRole('button', { name: 'Branding' }).click()
+    await shot(page, '08-settings-branding')
+    await page.getByRole('button', { name: 'Documents & Numbering' }).click()
+    await page.getByText('KML-INV-').first().waitFor()
+    await shot(page, '09-settings-documents')
+    await page.getByRole('button', { name: 'Company', exact: true }).click()
+    await page.getByLabel('Short Name (sidebar, labels)').fill('KITOMANGA')
+    await page.getByRole('button', { name: 'Add branch' }).click()
+    await page.getByLabel('Branch name').fill('Synthetic Branch')
+    await page.getByRole('button', { name: 'Save Company Settings' }).click()
+    await page.getByText('Company settings saved.').waitFor({ timeout: 8000 })
+    const saved = (await backend.q("select short_name, branches from public.company_settings where id='default'"))[0]
+    if (saved.branches?.[0]?.name !== 'Synthetic Branch') throw new Error(`branches not saved: ${JSON.stringify(saved.branches)}`)
+    await shot(page, '10-settings-company')
+  })
+
+  await step('invoice, shipping label and shipment receipt PDFs download', async () => {
+    await nav('Shipments')
+    await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
+    await page.waitForTimeout(800)
+    const before = consoleErrors.length
+    for (const [label, file] of [['Print Invoice', 'invoice.pdf'], ['Print Label', 'shipping-label.pdf'], ['Print Receipt', 'shipment-receipt.pdf']]) {
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: label, exact: true }).click()])
+      await download.saveAs(path.join(outDir, file))
+      if (fs.statSync(path.join(outDir, file)).size < 2000) throw new Error(`${file} is unexpectedly small`)
+    }
+    if (consoleErrors.length > before) throw new Error(consoleErrors.slice(before).join(' | '))
+  })
+
+  await step('payment receipt PDF downloads from Payments', async () => {
+    await nav('Payments')
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByTitle('Print Receipt').first().click()])
+    await download.saveAs(path.join(outDir, 'payment-receipt.pdf'))
+  })
+
+  await step('collapsed sidebar shows the logo mark', async () => {
+    await page.getByRole('button', { name: 'Collapse navigation' }).click()
+    await page.waitForTimeout(400)
+    await shot(page, '12-sidebar-collapsed')
+    await page.getByRole('button', { name: 'Expand navigation' }).click()
+  })
+
+  for (const [name, viewport] of [['tablet', { width: 834, height: 1112 }], ['mobile', { width: 390, height: 844 }]]) {
+    await step(`${name} layout has no horizontal overflow`, async () => {
+      await page.setViewportSize(viewport)
+      await nav('Dashboard').catch(async () => {
+        await page.getByRole('button', { name: 'Open navigation' }).click()
+        await page.locator('aside').getByRole('button', { name: 'Dashboard', exact: true }).click()
+      })
+      await page.waitForTimeout(600)
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+      await shot(page, `13-dashboard-${name}`)
+      if (overflow > 1) throw new Error(`overflow ${overflow}px`)
+    })
+  }
+
+  await step('mobile navigation drawer opens', async () => {
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await page.waitForTimeout(400)
+    await shot(page, '14-mobile-nav')
+    await page.getByRole('button', { name: 'Close navigation', exact: true }).click()
+  })
+
+  const { page: loginMobile } = await newPage({ width: 390, height: 844 })
+  await step('login page fits a phone screen', async () => {
+    await loginMobile.goto(`http://localhost:${PORT}/`)
+    await loginMobile.getByRole('heading', { name: 'Welcome Back' }).waitFor()
+    await loginMobile.screenshot({ path: path.join(outDir, '15-login-mobile.png'), fullPage: true })
+    const overflow = await loginMobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    if (overflow > 1) throw new Error(`overflow ${overflow}px`)
+  })
+} finally {
+  await browser.close()
+  server.kill()
+  await backend.close()
+  fs.rmSync(path.join(root, 'dist-e2e'), { recursive: true, force: true })
+}
+
+// The 401 comes from the deliberate wrong-password check.
+const relevantErrors = consoleErrors.filter(e => !/fonts\.googleapis|favicon|Failed to load resource.*(404|401)/.test(e))
+fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ results, consoleErrors: relevantErrors }, null, 2))
+const failed = results.filter(r => !r.ok)
+console.log(`\n${results.length - failed.length}/${results.length} browser checks passed; ${relevantErrors.length} console errors`)
+if (relevantErrors.length) console.log(relevantErrors.slice(0, 10).join('\n'))
+process.exitCode = failed.length ? 1 : 0

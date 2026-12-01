@@ -1,0 +1,6 @@
+project_id = "kitomanga-logistics"
+
+[functions.agent-api]
+# This function verifies its own expiring, revocable connection token.
+# It does not accept Supabase user JWTs as agent credentials.
+verify_jwt = false

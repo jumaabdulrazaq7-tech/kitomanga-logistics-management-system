@@ -1,0 +1,48 @@
+{
+  "name": "kitomanga-logistics-management-system",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src supabase/functions",
+    "format": "oxfmt",
+    "test": "node --experimental-strip-types --test src/lib/pricing.test.ts src/lib/packing.test.ts src/lib/statusLifecycle.test.ts src/lib/accounting.test.ts src/lib/inventory.test.ts src/lib/autoNumber.test.ts src/lib/domainErrors.test.ts src/lib/shipmentCorrection.test.ts",
+    "test:db": "pnpm test:db:migrations && pnpm test:db:numbering && pnpm test:db:corrections",
+    "test:db:migrations": "node supabase/tests/helpers/localPostgres.mjs",
+    "test:db:numbering": "node supabase/tests/documentNumbering.test.mjs",
+    "test:db:corrections": "node supabase/tests/shipmentInvoiceCorrections.test.mjs",
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:db && pnpm build",
+    "e2e": "node scripts/e2e/run.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.112.2",
+    "jsbarcode": "^3.12.3",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.8",
+    "qr-scanner": "1.4.2",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-hot-toast": "^2.6.0",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.13",
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/jsbarcode": "^3.11.4",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "oxfmt": "^0.2.0",
+    "oxlint": "^1.96.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^8.0.0"
+  },
+  "description": "KITOMANGA LOGISTICS Management System \u2014 internal cargo, warehouse, invoicing and finance operations."
+}
