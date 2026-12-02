@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src supabase/functions",
     "format": "oxfmt",
-    "test": "node --experimental-strip-types --test src/lib/pricing.test.ts src/lib/packing.test.ts src/lib/statusLifecycle.test.ts src/lib/accounting.test.ts src/lib/inventory.test.ts src/lib/autoNumber.test.ts src/lib/domainErrors.test.ts src/lib/shipmentCorrection.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/pricing.test.ts src/lib/packing.test.ts src/lib/statusLifecycle.test.ts src/lib/accounting.test.ts src/lib/inventory.test.ts src/lib/autoNumber.test.ts src/lib/domainErrors.test.ts src/lib/shipmentCorrection.test.ts src/lib/appUpdate.test.ts",
     "test:db": "pnpm test:db:migrations && pnpm test:db:numbering && pnpm test:db:corrections && pnpm test:db:website-tracking",
     "test:db:website-tracking": "node supabase/tests/websiteTracking.test.mjs",
     "test:db:migrations": "node supabase/tests/helpers/localPostgres.mjs",
@@ -20,6 +20,9 @@
     "e2e": "node scripts/e2e/run.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/ios": "8.6.3",
     "@supabase/supabase-js": "^2.112.2",
     "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
@@ -32,8 +35,10 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.6.3",
     "@electric-sql/pglite": "0.5.13",
     "@tailwindcss/vite": "^4.0.0",
+    "@tauri-apps/cli": "2.13.0",
     "@types/jsbarcode": "^3.11.4",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

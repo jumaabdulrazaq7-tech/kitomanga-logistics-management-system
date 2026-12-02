@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Download the app | KITOMANGA LOGISTICS</title>
+    <link rel="icon" type="image/png" href="/favicon-32.png" />
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f5f7fb; color: #1f2937; }
+      main { max-width: 720px; margin: 0 auto; padding: 32px 16px 48px; }
+      header { text-align: center; margin-bottom: 24px; }
+      header img { width: 96px; height: auto; }
+      h1 { font-size: 22px; margin: 12px 0 4px; }
+      .lead { color: #4b5563; margin: 0; font-size: 14px; }
+      .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 20px; margin-top: 16px; }
+      .card h2 { font-size: 17px; margin: 0 0 4px; }
+      .meta { color: #6b7280; font-size: 13px; margin: 0 0 12px; }
+      ol { margin: 8px 0 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
+      .btn { display: inline-block; padding: 11px 18px; border-radius: 10px; background: #111827; color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
+      .btn[aria-disabled="true"] { background: #9ca3af; pointer-events: none; }
+      .sw { color: #6b7280; font-size: 13px; font-style: italic; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/icon-192.png" alt="KITOMANGA LOGISTICS" />
+        <h1>KITOMANGA LOGISTICS app</h1>
+        <p class="lead">Install the management system on your computer or phone. The app always opens the latest version of the system.</p>
+        <p class="lead sw">Sakinisha mfumo kwenye kompyuta au simu yako. App inafungua toleo jipya la mfumo kila mara.</p>
+      </header>
+
+      <section class="card" id="windows">
+        <h2>Windows PC</h2>
+        <p class="meta" data-version="windows">Not published yet</p>
+        <a class="btn" data-download="windows" aria-disabled="true" href="#">Download for Windows</a>
+        <ol>
+          <li>Open the downloaded <b>KITOMANGA-LOGISTICS-Windows-Setup.exe</b>.</li>
+          <li>If Windows shows "Windows protected your PC", click <b>More info</b> then <b>Run anyway</b>.</li>
+          <li>Open <b>KITOMANGA LOGISTICS</b> from the Start menu or desktop and sign in.</li>
+        </ol>
+      </section>
+
+      <section class="card" id="android">
+        <h2>Android phone</h2>
+        <p class="meta" data-version="android">Not published yet</p>
+        <a class="btn" data-download="android" aria-disabled="true" href="#">Download APK for Android</a>
+        <ol>
+          <li>Open the downloaded <b>KITOMANGA-LOGISTICS-Android.apk</b>.</li>
+          <li>If asked, allow your browser to <b>install unknown apps</b>, then tap <b>Install</b>.</li>
+          <li>Open <b>KITOMANGA</b> from your apps and sign in.</li>
+        </ol>
+      </section>
+
+      <section class="card" id="iphone">
+        <h2>iPhone / iPad</h2>
+        <p class="meta">Add the system to your Home Screen from Safari</p>
+        <ol>
+          <li>Open <b>https://app.kitomangalogistics.com</b> in <b>Safari</b>.</li>
+          <li>Tap the <b>Share</b> button, then <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+          <li>Open <b>KITOMANGA</b> from your Home Screen. It updates by itself.</li>
+        </ol>
+      </section>
+
+      <section class="card">
+        <h2>Updates</h2>
+        <p class="meta" style="margin:0">Changes to the system reach every installed app automatically. When a new version of the Windows or Android app itself is released, the app shows a "Download update" banner: download it and install it over the old one. Your sign-in and data stay the same.</p>
+      </section>
+    </main>
+    <script>
+      fetch('/downloads/latest.json?t=' + Date.now(), { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : {} })
+        .then(function (manifest) {
+          ['windows', 'android'].forEach(function (platform) {
+            var release = manifest[platform]
+            if (!release || !release.url) return
+            var link = document.querySelector('[data-download="' + platform + '"]')
+            link.href = release.url
+            link.removeAttribute('aria-disabled')
+            document.querySelector('[data-version="' + platform + '"]').textContent = 'Version ' + release.version
+          })
+        })
+        .catch(function () {})
+    </script>
+  </body>
+</html>

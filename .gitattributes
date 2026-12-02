@@ -163,3 +163,14 @@ public/brand/kitomanga-logo-full.png -filter -diff -merge -text
 public/brand/kitomanga-mark.png      -filter -diff -merge -text
 src/imports/kitomanga-logo.png       -filter -diff -merge -text
 src/imports/kitomanga-mark.png       -filter -diff -merge -text
+
+# Installable apps — icons, splash screens, the Gradle wrapper and the
+# published installers must be real files in git (no LFS push access here,
+# and Vercel serves /downloads straight from the repository).
+android/**/*.png                 -filter -diff -merge -text
+android/**/*.jar                 -filter -diff -merge -text
+ios/**/*.png                     -filter -diff -merge -text
+native/**/*.png                  -filter -diff -merge -text
+desktop/src-tauri/icons/*        -filter -diff -merge -text
+public/downloads/*.exe           -filter -diff -merge -text
+public/downloads/*.apk           -filter -diff -merge -text

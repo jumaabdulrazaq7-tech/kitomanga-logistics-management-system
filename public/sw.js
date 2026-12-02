@@ -26,6 +26,8 @@ function isAppShellRequest(request) {
   if (request.method !== 'GET') return false
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return false
+  // Update checks and app installers must always come from the network.
+  if (url.pathname === '/version.json' || url.pathname.startsWith('/downloads/')) return false
   if (request.mode === 'navigate') return true
   return /\.(js|css|png|jpg|jpeg|svg|webp|woff2?|ico|json|webmanifest)$/.test(url.pathname)
 }
