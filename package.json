@@ -10,14 +10,15 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src supabase/functions",
     "format": "oxfmt",
-    "test": "node --experimental-strip-types --test src/lib/pricing.test.ts src/lib/packing.test.ts src/lib/statusLifecycle.test.ts src/lib/accounting.test.ts src/lib/inventory.test.ts src/lib/autoNumber.test.ts src/lib/domainErrors.test.ts src/lib/shipmentCorrection.test.ts src/lib/appUpdate.test.ts",
-    "test:db": "pnpm test:db:migrations && pnpm test:db:numbering && pnpm test:db:corrections && pnpm test:db:website-tracking",
+    "test": "node --experimental-strip-types --test src/lib/pricing.test.ts src/lib/packing.test.ts src/lib/statusLifecycle.test.ts src/lib/accounting.test.ts src/lib/inventory.test.ts src/lib/autoNumber.test.ts src/lib/domainErrors.test.ts src/lib/shipmentCorrection.test.ts src/lib/appUpdate.test.ts src/lib/shipmentDraft.test.ts",
+    "test:db": "pnpm test:db:migrations && pnpm test:db:numbering && pnpm test:db:corrections && pnpm test:db:website-tracking && pnpm test:db:drafts",
     "test:db:website-tracking": "node supabase/tests/websiteTracking.test.mjs",
     "test:db:migrations": "node supabase/tests/helpers/localPostgres.mjs",
     "test:db:numbering": "node supabase/tests/documentNumbering.test.mjs",
     "test:db:corrections": "node supabase/tests/shipmentInvoiceCorrections.test.mjs",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:db && pnpm build",
-    "e2e": "node scripts/e2e/run.mjs"
+    "e2e": "node scripts/e2e/run.mjs",
+    "test:db:drafts": "node supabase/tests/shipmentDrafts.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.6.3",

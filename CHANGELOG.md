@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Shipment drafts (unfinished shipments)
+- The Create Shipment form now saves itself as a draft while staff type. Leaving
+  the page, closing the tab, losing the connection or signing out keeps
+  everything entered; the draft resumes on the same step, on any device.
+- New migration `20261202090000_shipment_drafts.sql` adds the
+  `shipment_drafts` table (private to the staff member who started it, RLS)
+  and the `save_shipment_draft` RPC. Drafts are not shipments: they get no
+  KML-SHP/KML-INV number and never appear in shipment lists, tracking,
+  invoices, payments or reports. A draft is deleted when its shipment is
+  created, or when the person discards it.
+- Unfinished drafts are listed on Shipments and Dashboard with Continue and
+  Discard. Each change is also kept on the device immediately and uploaded
+  when the connection allows.
+- `pnpm test:db:drafts`, `src/lib/shipmentDraft.test.ts` and a new browser
+  check cover saving, privacy, numbering and resuming.
+
 ### Website tracking
 - New migration `20261201120000_website_public_tracking.sql` adds
   `get_public_shipment_tracking(lookup_tracking_number)` for the company
