@@ -1,0 +1,149 @@
+# Builds the installable apps and opens a pull request that publishes them
+# under https://app.kitomangalogistics.com/downloads/.
+#
+# Run it from GitHub: Actions -> "Build installable apps" -> Run workflow,
+# and enter the new version (for example 1.0.1). Merging the pull request
+# publishes the files; installed apps then show a "Download update" banner.
+#
+# Needed once (Settings -> Secrets and variables -> Actions):
+#   ANDROID_KEYSTORE_BASE64    the release keystore, base64 encoded
+#   ANDROID_KEYSTORE_PASSWORD  its password
+# Every Android release must be signed with the same keystore, or phones
+# refuse to install the update over the old app.
+name: Build installable apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "App version (major.minor.patch), e.g. 1.0.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/native/set-version.mjs "${{ inputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: version-files
+          path: |
+            native/version.json
+            desktop/src-tauri/tauri.conf.json
+            desktop/src-tauri/Cargo.toml
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: version-files
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec cap sync android
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Add the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets first."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kitomanga-release.jks"
+      - name: Build signed APK
+        working-directory: android
+        env:
+          KML_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/kitomanga-release.jks
+          KML_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: version-files
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - name: Build Windows installer
+        working-directory: desktop/src-tauri
+        run: pnpm exec tauri build --bundles nsis
+      - name: Collect installer
+        shell: bash
+        run: cp desktop/src-tauri/target/release/bundle/nsis/*-setup.exe windows-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: windows-setup.exe
+
+  publish:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: version-files
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: build-output
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: build-output
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/native/publish-downloads.mjs --android build-output/app-release.apk --windows build-output/windows-setup.exe
+      - name: Push release branch
+        run: |
+          branch="apps/v${{ inputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add native/version.json desktop/src-tauri/tauri.conf.json desktop/src-tauri/Cargo.toml public/downloads
+          git commit -m "Publish installable apps v${{ inputs.version }}"
+          git push origin "$branch"
+      - name: Open pull request
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create --base "${{ github.ref_name }}" --head "apps/v${{ inputs.version }}" \
+            --title "Publish installable apps v${{ inputs.version }}" \
+            --body "Windows installer and Android APK v${{ inputs.version }}, built by the \"Build installable apps\" workflow. Merging publishes them at /downloads/ and installed apps offer the update."

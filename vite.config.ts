@@ -19,6 +19,10 @@ for (const [target, sources] of PUBLIC_ENV_ALIASES) {
   if (value) process.env[target] = value
 }
 
+// Identifies this build. The app compares it with /version.json to tell
+// staff (in the browser and in the installed apps) when a newer deploy is live.
+const APP_BUILD_ID = process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || `local-${Date.now()}`
+
 export default defineConfig(({ mode }) => {
   const emitSourcemaps = mode === 'development'
 
@@ -28,7 +32,10 @@ export default defineConfig(({ mode }) => {
       sourcemap: emitSourcemaps ? 'inline' : false,
       minify: !emitSourcemaps,
     },
-    plugins: [react(), tailwindcss(), noIndexRobots()],
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+    },
+    plugins: [react(), tailwindcss(), noIndexRobots(), buildVersionFile()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
@@ -60,6 +67,17 @@ function noIndexRobots(): Plugin {
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robotsTxt })
+    },
+  }
+}
+
+/** Emits version.json with the build id the running app was built with. */
+function buildVersionFile(): Plugin {
+  return {
+    name: 'kml-build-version',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: APP_BUILD_ID }) + '\n' })
     },
   }
 }

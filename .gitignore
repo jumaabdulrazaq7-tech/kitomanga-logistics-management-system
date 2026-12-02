@@ -21,3 +21,7 @@ src/imports/pasted_text/
 # Local browser-test output
 test-results/
 dist-e2e/
+
+# Native app build output (Windows shell)
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
