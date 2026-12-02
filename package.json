@@ -20,9 +20,9 @@
     "e2e": "node scripts/e2e/run.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "8.3.7",
-    "@capacitor/core": "8.3.7",
-    "@capacitor/ios": "8.3.7",
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/ios": "8.6.3",
     "@supabase/supabase-js": "^2.112.2",
     "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
@@ -35,7 +35,7 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.3.7",
+    "@capacitor/cli": "8.6.3",
     "@electric-sql/pglite": "0.5.13",
     "@tailwindcss/vite": "^4.0.0",
     "@tauri-apps/cli": "2.13.0",
