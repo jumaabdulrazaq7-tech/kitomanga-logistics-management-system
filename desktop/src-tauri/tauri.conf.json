@@ -2,24 +2,27 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "KITOMANGA LOGISTICS",
   "mainBinaryName": "kitomanga-logistics",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "identifier": "com.kitomangalogistics.desktop",
   "build": {
-    "frontendDist": "../../native/offline"
+    "frontendDist": "../../native/desktop"
   },
   "app": {
     "windows": [
       {
         "label": "main",
         "title": "KITOMANGA LOGISTICS",
-        "url": "https://app.kitomangalogistics.com",
-        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0 KitomangaApp/windows/1.0.0",
+        "url": "index.html",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0 KitomangaApp/windows/1.0.1",
         "width": 1366,
         "height": 860,
         "minWidth": 900,
         "minHeight": 600,
         "maximized": true,
-        "resizable": true
+        "resizable": true,
+        "backgroundColor": "#022B6F",
+        "theme": "Dark",
+        "center": true
       }
     ],
     "security": {
@@ -28,7 +31,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "KITOMANGA LOGISTICS",
     "shortDescription": "KITOMANGA LOGISTICS Management System",
     "icon": [
@@ -38,10 +43,15 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["English"],
+        "languages": [
+          "English"
+        ],
         "displayLanguageSelector": false
       }
     }
