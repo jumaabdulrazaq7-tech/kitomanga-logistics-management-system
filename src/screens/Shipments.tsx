@@ -1,3 +1,4 @@
+import ShipmentDraftsPanel from '../components/ShipmentDraftsPanel'
 import { useMemo, useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { allocatedQuantity, availableQuantity, formatPackingQuantity } from '../lib/packing'
@@ -56,6 +57,7 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
 
   return (
     <div className="app-page space-y-4 sm:space-y-6">
+      <ShipmentDraftsPanel onNavigate={onNavigate} />
       <div className="premium-card overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div>

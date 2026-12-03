@@ -5,6 +5,7 @@ import { useAuthStore } from './store/useAuthStore'
 import { useAppStore } from './store/useAppStore'
 import { useRatesStore } from './store/useRatesStore'
 import { useAccountingStore } from './store/useAccountingStore'
+import { useShipmentDraftStore } from './store/useShipmentDraftStore'
 import Login from './screens/Login'
 import RequiredPasswordChange from './screens/RequiredPasswordChange'
 import { useLocalStorage } from './lib/useLocalStorage'
@@ -114,6 +115,7 @@ export default function App() {
   const loadAccounting = useAccountingStore(s => s.loadAccounting)
   const [screen, setScreen] = useLocalStorage<Screen>(`${BRAND.storagePrefix}-screen`, 'dashboard')
   const [activeShipmentId, setActiveShipmentId] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-ship-id`, undefined)
+  const [activeDraftId, setActiveDraftId] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-draft-id`, undefined)
   const [activeItemCode, setActiveItemCode] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-item-code`, undefined)
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(`${BRAND.storagePrefix}-sidebar`, false)
   const [docsOpen, setDocsOpen] = useState(false)
@@ -146,8 +148,24 @@ export default function App() {
       loadAll()
       loadRates().catch(error => console.error('[App] load rates failed:', error))
       loadAccounting().catch(error => console.error('[App] load accounting failed:', error))
+      if (currentUser?.id) useShipmentDraftStore.getState().load(currentUser.id).catch(error => console.error('[App] load drafts failed:', error))
     }
-  }, [isAuthenticated, currentUser?.mustChangePassword])
+  }, [isAuthenticated, currentUser?.mustChangePassword, currentUser?.id])
+
+  // Reopening the app on Create Shipment from before drafts existed: give the
+  // form a draft id so its progress is saved too.
+  useEffect(() => {
+    if (screen === 'create-shipment' && !activeDraftId) setActiveDraftId(crypto.randomUUID())
+  }, [screen, activeDraftId])
+
+  // Upload any unsaved shipment draft before signing out, so it can be
+  // resumed after the next sign-in (on this or another device).
+  async function handleLogout() {
+    const drafts = useShipmentDraftStore.getState()
+    await Promise.race([drafts.sync().catch(() => {}), new Promise(resolve => setTimeout(resolve, 4000))])
+    drafts.reset()
+    await logout()
+  }
 
   function navigate(s: Screen, id?: string) {
     if (s !== 'public-tracking' && new URLSearchParams(window.location.search).has('tracking')) {
@@ -157,6 +175,8 @@ export default function App() {
     setMobileNavOpen(false)
     if (s === 'shipment-detail' && id) setActiveShipmentId(id)
     if (s === 'item-detail' && id) setActiveItemCode(id)
+    // Resume the given draft, or start a new one.
+    if (s === 'create-shipment') setActiveDraftId(id ?? crypto.randomUUID())
   }
 
   function goToShipments(opts?: { query?: string; status?: ShipmentStatus | '' }) {
@@ -254,7 +274,7 @@ export default function App() {
                 <div className="text-white text-xs font-medium truncate">{currentUser?.name}</div>
                 <div className="text-navy-400 text-[10px]">{currentUser?.role}</div>
               </div>
-              <button onClick={logout} title="Sign out" className="flex size-11 flex-shrink-0 items-center justify-center rounded-lg text-navy-300 transition-colors hover:bg-white/10 hover:text-white"><LogoutIcon /></button>
+              <button onClick={handleLogout} title="Sign out" className="flex size-11 flex-shrink-0 items-center justify-center rounded-lg text-navy-300 transition-colors hover:bg-white/10 hover:text-white"><LogoutIcon /></button>
             </div>
         </div>
       </aside>
@@ -298,7 +318,7 @@ export default function App() {
             <button onClick={() => setProfileOpen(true)} aria-label="My Profile" title="My Profile" className="rounded-full">
               <Avatar path={currentUser?.avatarPath} initials={initials} sizeClass="size-9" />
             </button>
-            <button onClick={logout} title="Sign out" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"><LogoutIcon /></button>
+            <button onClick={handleLogout} title="Sign out" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"><LogoutIcon /></button>
           </div>
         </header>
 
@@ -307,7 +327,7 @@ export default function App() {
           <Suspense fallback={<PageLoader />}>
           {!currentScreenAllowed ? <RouteAccessDenied onDashboard={() => navigate('dashboard')} /> : <>{screen === 'dashboard' && <Dashboard onNavigate={navigate} onViewShipmentsByStatus={status => goToShipments({ status })} />}
           {screen === 'shipments' && <Shipments key={shipmentsSeed.nonce} onNavigate={navigate} initialQuery={shipmentsSeed.query} initialStatus={shipmentsSeed.status} />}
-          {screen === 'create-shipment' && <CreateShipment onNavigate={navigate} />}
+          {screen === 'create-shipment' && activeDraftId && <CreateShipment key={activeDraftId} draftId={activeDraftId} onNavigate={navigate} />}
           {screen === 'shipment-detail' && <ShipmentDetail shipmentId={activeShipmentId || ''} onNavigate={navigate} />}
           {screen === 'packing-list' && <PackingList onNavigate={navigate} />}
           {screen === 'scan-item' && <ScanItem onNavigate={navigate} />}

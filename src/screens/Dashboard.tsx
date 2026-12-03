@@ -1,3 +1,4 @@
+import ShipmentDraftsPanel from '../components/ShipmentDraftsPanel'
 import { useMemo } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { useRatesStore } from '../store/useRatesStore'
@@ -47,6 +48,8 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
           <QuickAction icon={<ListIcon />} label="Create Packing List" sub="Bundle shipments for dispatch" onClick={() => onNavigate('packing-list')} />
         </div>
       </div>
+
+      <ShipmentDraftsPanel onNavigate={onNavigate} limit={3} />
 
       <div className={`rounded-xl border p-4 flex flex-wrap items-center gap-4 ${todayFx ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
         <div className="min-w-0 flex-1 basis-60">

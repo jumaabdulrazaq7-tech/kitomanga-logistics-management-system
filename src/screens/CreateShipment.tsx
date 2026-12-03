@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
 import { findApplicableExchangeRate } from '../lib/exchangeRateService'
@@ -7,6 +7,17 @@ import { useAppStore } from '../store/useAppStore'
 import { canAccess, useAuthStore } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
 import PageHeader from '../components/PageHeader'
+import ConfirmDialog from '../components/ConfirmDialog'
+import { useShipmentDraftStore } from '../store/useShipmentDraftStore'
+import {
+  SHIPMENT_STEPS,
+  draftCustomerLabel,
+  emptyDraftForm,
+  emptyDraftItem,
+  hasDraftContent,
+  parseDraftForm,
+  type ShipmentDraftForm,
+} from '../lib/shipmentDraft'
 import {
   TANZANIA_CITIES,
   formatAmount,
@@ -17,46 +28,124 @@ import {
   type ShipmentType,
 } from '../types'
 
-const STEPS = ['Customer', 'Shipping Method', 'Cargo Items', 'Weight / CBM', 'Shipping Price', 'Currency', 'Review', 'Create']
+const STEPS = SHIPMENT_STEPS
 const ITEM_UNITS: ShipmentItemUnit[] = ['PCS', 'BOX', 'CARTON', 'BAG', 'SET', 'PALLET', 'UNIT', 'OTHER']
 
-interface Props { onNavigate: (screen: Screen, id?: string) => void }
-
-function emptyItem(number: number): ShipmentItem {
-  return { itemNumber: number, description: '', quantity: 1, unit: 'PCS', sortOrder: number - 1 }
+interface Props {
+  onNavigate: (screen: Screen, id?: string) => void
+  /** The draft this entry is saved under. A new id means a new, empty form. */
+  draftId: string
 }
 
-export default function CreateShipment({ onNavigate }: Props) {
+const emptyItem = emptyDraftItem
+
+// Drafts are loaded once after sign-in; wait for them so reopening the app on
+// this screen resumes the saved entry instead of showing an empty form.
+export default function CreateShipment({ onNavigate, draftId }: Props) {
+  const draftsLoaded = useShipmentDraftStore(state => state.loaded)
+  if (!draftsLoaded) {
+    return <PageShell title="Create Shipment" subtitle="Loading your saved progress…"><div className="mx-auto max-w-5xl rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading…</div></PageShell>
+  }
+  return <CreateShipmentForm key={draftId} onNavigate={onNavigate} draftId={draftId} />
+}
+
+function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const { customers, settings, addCustomer, addShipment } = useAppStore()
   const { getShippingRate, exchangeRates } = useRatesStore()
   const currentUser = useAuthStore(state => state.currentUser)
+  const saveDraftLocal = useShipmentDraftStore(state => state.saveLocal)
+  const syncDrafts = useShipmentDraftStore(state => state.sync)
+  const removeDraft = useShipmentDraftStore(state => state.remove)
+  const syncState = useShipmentDraftStore(state => state.syncState)
   const today = new Date().toISOString().slice(0, 10)
 
-  const [step, setStep] = useState(0)
-  const [customerId, setCustomerId] = useState('')
-  const [customerSearch, setCustomerSearch] = useState('')
-  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', email: '' })
-  const [shippingMethod, setShippingMethod] = useState<ShipmentType>('Air Cargo')
-  const [destinationCity, setDestinationCity] = useState('Dar es Salaam')
-  const [items, setItems] = useState<ShipmentItem[]>([emptyItem(1)])
-  const [weightKg, setWeightKg] = useState('')
-  const [totalCbm, setTotalCbm] = useState('')
-  const [dimensions, setDimensions] = useState({ length: '', width: '', height: '', packages: '1' })
+  // Resume a saved draft (from this device or the server) if one exists.
+  const [resumed] = useState(() => useShipmentDraftStore.getState().drafts.find(draft => draft.id === draftId))
+  const [initial] = useState<ShipmentDraftForm>(() => resumed ? parseDraftForm(resumed.form, crypto.randomUUID()) : emptyDraftForm(crypto.randomUUID()))
+
+  const [step, setStep] = useState(initial.step)
+  const [customerId, setCustomerId] = useState(initial.customerId)
+  const [customerSearch, setCustomerSearch] = useState(initial.customerSearch)
+  const [newCustomer, setNewCustomer] = useState(initial.newCustomer)
+  const [shippingMethod, setShippingMethod] = useState<ShipmentType>(initial.shippingMethod)
+  const [destinationCity, setDestinationCity] = useState(initial.destinationCity)
+  const [items, setItems] = useState<ShipmentItem[]>(initial.items)
+  const [weightKg, setWeightKg] = useState(initial.weightKg)
+  const [totalCbm, setTotalCbm] = useState(initial.totalCbm)
+  const [dimensions, setDimensions] = useState(initial.dimensions)
   const [showCbmCalculator, setShowCbmCalculator] = useState(false)
-  const [overrideEnabled, setOverrideEnabled] = useState(false)
-  const [overrideRate, setOverrideRate] = useState('')
-  const [overrideReason, setOverrideReason] = useState('')
-  const [invoiceCurrency, setInvoiceCurrency] = useState<Currency>('USD')
-  const [notes, setNotes] = useState('')
+  const [overrideEnabled, setOverrideEnabled] = useState(initial.overrideEnabled)
+  const [overrideRate, setOverrideRate] = useState(initial.overrideRate)
+  const [overrideReason, setOverrideReason] = useState(initial.overrideReason)
+  const [invoiceCurrency, setInvoiceCurrency] = useState<Currency>(initial.invoiceCurrency)
+  const [notes, setNotes] = useState(initial.notes)
   const [saving, setSaving] = useState(false)
   const [createdShipment, setCreatedShipment] = useState<Shipment | null>(null)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [draftSavedAt, setDraftSavedAt] = useState<string | undefined>(resumed?.updatedAt)
   // One request ID per shipment being entered. It survives failed attempts, so
   // a retry (or a second click) can never create a second shipment; the server
-  // returns the one already created. A new ID is issued only for a new shipment.
-  const requestIdRef = useRef(crypto.randomUUID())
+  // returns the one already created. It is stored with the draft, so resuming
+  // later keeps the same protection. A new ID is issued only for a new shipment.
+  const requestIdRef = useRef(initial.requestId)
   const submittingRef = useRef(false)
+  // Set once the shipment is created (or the draft discarded): stop autosaving.
+  const finishedRef = useRef(false)
+  const draftCreatedAtRef = useRef(resumed?.createdAt ?? new Date().toISOString())
 
   const selectedCustomer = customers.find(customer => customer.id === customerId)
+
+  const draftForm = useMemo<ShipmentDraftForm>(() => ({
+    version: 1, requestId: requestIdRef.current, step, customerId, customerSearch, newCustomer, shippingMethod,
+    destinationCity, items, weightKg, totalCbm, dimensions, overrideEnabled, overrideRate, overrideReason,
+    invoiceCurrency, notes,
+  }), [step, customerId, customerSearch, newCustomer, shippingMethod, destinationCity, items, weightKg, totalCbm,
+    dimensions, overrideEnabled, overrideRate, overrideReason, invoiceCurrency, notes])
+
+  // Autosave: every change is kept on this device at once and uploaded to the
+  // server shortly after typing pauses, so the entry can be resumed anywhere.
+  useEffect(() => {
+    if (finishedRef.current || !hasDraftContent(draftForm)) return
+    const updatedAt = new Date().toISOString()
+    saveDraftLocal({
+      id: draftId,
+      step: draftForm.step,
+      customerLabel: draftCustomerLabel(draftForm, selectedCustomer?.name),
+      shippingMethod: draftForm.shippingMethod,
+      form: draftForm,
+      createdAt: draftCreatedAtRef.current,
+      updatedAt,
+    })
+    setDraftSavedAt(updatedAt)
+    const timer = window.setTimeout(() => { void syncDrafts() }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [draftForm])
+
+  // Upload straight away when the person leaves: another screen, another app
+  // or tab (page hidden), or closing the page.
+  useEffect(() => {
+    const flush = () => { void syncDrafts() }
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush() }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [])
+
+  async function discardDraft() {
+    finishedRef.current = true
+    setConfirmDiscard(false)
+    try {
+      await removeDraft(draftId)
+      toast.success('Draft discarded.')
+    } catch {
+      toast.error('The draft was removed here but could not be deleted on the server. It may reappear later.')
+    }
+    onNavigate('shipments')
+  }
   const matchingCustomers = customers.filter(customer => {
     if (customer.archivedAt) return false
     const query = customerSearch.trim().toLowerCase()
@@ -206,6 +295,8 @@ export default function CreateShipment({ onNavigate }: Props) {
         notes,
         createdBy: currentUser.email,
       }, requestIdRef.current)
+      finishedRef.current = true
+      removeDraft(draftId).catch(error => console.warn('[drafts] could not remove completed draft:', error))
       setCreatedShipment(shipment)
       setStep(7)
       toast.success(`Shipment ${shipment.trackingNumber} created — invoice ${shipment.invoiceNumber ?? 'pending'}.`, { id: 'create-shipment' })
@@ -218,20 +309,8 @@ export default function CreateShipment({ onNavigate }: Props) {
   }
 
   function resetForAnotherShipment() {
-    requestIdRef.current = crypto.randomUUID()
-    setCreatedShipment(null)
-    setStep(0)
-    setCustomerId('')
-    setCustomerSearch('')
-    setNewCustomer({ name: '', phone: '', email: '' })
-    setItems([emptyItem(1)])
-    setWeightKg('')
-    setTotalCbm('')
-    setOverrideEnabled(false)
-    setOverrideRate('')
-    setOverrideReason('')
-    setInvoiceCurrency('USD')
-    setNotes('')
+    // A new draft id gives a fresh, empty form with a new request ID.
+    onNavigate('create-shipment')
   }
 
   if (createdShipment) {
@@ -259,6 +338,29 @@ export default function CreateShipment({ onNavigate }: Props) {
   return (
     <PageShell title="Create Shipment" subtitle="Shipment and invoice numbers are assigned automatically when saved.">
       <div className="max-w-5xl mx-auto">
+        <div className="mb-4 flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+          <span data-testid="draft-status">
+            {resumed && <strong className="font-semibold text-navy-800">Continuing your saved draft. </strong>}
+            {!draftSavedAt || !hasDraftContent(draftForm)
+              ? 'Your progress is saved automatically as a draft. You can leave and continue later.'
+              : syncState === 'offline'
+                ? `Draft saved on this device at ${formatTime(draftSavedAt)}. It will upload when you are back online.`
+                : syncState === 'saving'
+                  ? 'Saving draft…'
+                  : `Draft saved at ${formatTime(draftSavedAt)}. It will not get a shipment number until you create it.`}
+          </span>
+          {draftSavedAt && hasDraftContent(draftForm) && (
+            <button type="button" onClick={() => setConfirmDiscard(true)} className="min-h-9 self-start rounded-lg border border-slate-200 bg-white px-3 font-semibold text-red-600 hover:bg-red-50 sm:self-auto">Discard draft</button>
+          )}
+        </div>
+        <ConfirmDialog
+          open={confirmDiscard}
+          title="Discard this draft?"
+          message="Everything entered for this unfinished shipment will be deleted. This cannot be undone."
+          confirmLabel="Discard draft"
+          onConfirm={() => { void discardDraft() }}
+          onCancel={() => setConfirmDiscard(false)}
+        />
         <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-8">
           {STEPS.map((label, index) => (
             <button key={label} onClick={() => index < step && setStep(index)} className={`rounded-lg px-2 py-2 text-[11px] text-center border ${index === step ? 'bg-navy-900 text-white border-navy-900' : index < step ? 'bg-navy-50 text-navy-700 border-navy-200' : 'bg-white text-slate-400 border-slate-200'}`}>
@@ -423,6 +525,10 @@ export default function CreateShipment({ onNavigate }: Props) {
       </div>
     </PageShell>
   )
+}
+
+function formatTime(value: string): string {
+  return new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
 function PageShell({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
