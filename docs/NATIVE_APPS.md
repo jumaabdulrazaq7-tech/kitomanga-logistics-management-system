@@ -13,15 +13,19 @@ next time it opens (or when staff tap *Refresh* on the update banner).
 
 Staff download page: **https://app.kitomangalogistics.com/downloads/**
 
+> **Status (2026-12-03):** only the Windows app is published. Android and
+> iPhone show "Coming soon" on the download page; their projects stay in
+> `android/` and `ios/`, and the release workflow builds Windows only.
+
 ## How updates work
 
 1. **System changes** (screens, reports, fixes): merge to `main` as usual.
    Vercel deploys, and installed apps load the new version. A page left open
    notices the new deploy within 10 minutes (it compares `/version.json` with
    its own build id) and shows *"A new version of the system is available"*.
-2. **App shell changes** (icon, name, permissions, native code): run the
+2. **App shell changes** (icon, name, start screen, native code): run the
    *Build installable apps* GitHub Action with a new version number. It builds
-   the signed APK and the Windows installer and opens a pull request that adds
+   the Windows installer and opens a pull request that adds
    them to `public/downloads/` and updates `public/downloads/latest.json`.
    After it is merged, installed apps with an older version show
    *"New Android/Windows app version"* with a *Download update* button.
@@ -30,7 +34,7 @@ Staff download page: **https://app.kitomangalogistics.com/downloads/**
 Each shell adds `KitomangaApp/<platform>/<version>` to its user agent; see
 `src/lib/appUpdate.ts` and `src/components/AppUpdateBanner.tsx`.
 
-## One-time setup
+## One-time setup (Android, when it is re-enabled)
 
 Add two repository secrets (GitHub -> Settings -> Secrets and variables ->
 Actions):
@@ -44,9 +48,9 @@ app; everybody would have to uninstall and install a new one.
 ## Releasing a new app version
 
 1. GitHub -> Actions -> *Build installable apps* -> *Run workflow*.
-2. Enter the new version, for example `1.0.1` (must be higher than the
+2. Enter the new version, for example `1.0.2` (must be higher than the
    current one in `native/version.json`).
-3. Merge the pull request it opens (branch `apps/v1.0.1`). If the repository
+3. Merge the pull request it opens (branch `apps/v1.0.2`). If the repository
    does not allow Actions to open pull requests, open one from that branch.
 
 Locally, `node scripts/native/set-version.mjs 1.0.1` updates the version
@@ -55,6 +59,10 @@ files, and `node scripts/native/publish-downloads.mjs --android <apk>
 
 ## Windows notes
 
+- On start the window shows a branded screen (`native/desktop/index.html`)
+  that checks the connection, then opens the live system. Offline, it shows a
+  "No internet connection" card with *Try again*. The title bar is painted
+  brand navy (Windows 11) or dark (Windows 10) in `desktop/src-tauri/src/main.rs`.
 - The installer installs per user (no administrator rights needed) and
   installs Microsoft Edge WebView2 if the PC does not have it.
 - It is not code signed, so Windows SmartScreen shows *"Windows protected your

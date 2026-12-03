@@ -6,81 +6,105 @@
     <meta name="robots" content="noindex, nofollow" />
     <title>Download the app | KITOMANGA LOGISTICS</title>
     <link rel="icon" type="image/png" href="/favicon-32.png" />
+    <!-- Colours mirror the --kml-* brand tokens in src/index.css (this static page does not load the app's stylesheet). -->
     <style>
+      :root {
+        --navy: #022b6f;
+        --navy-deep: #011b47;
+        --primary: #023a99;
+        --primary-bright: #0a47a9;
+        --accent: #d90714;
+        --text: #10243d;
+        --muted: #5b6b7e;
+        --border: #dde5f0;
+        --surface: #ffffff;
+        --bg: #f4f7fb;
+      }
       * { box-sizing: border-box; }
-      body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f5f7fb; color: #1f2937; }
-      main { max-width: 720px; margin: 0 auto; padding: 32px 16px 48px; }
-      header { text-align: center; margin-bottom: 24px; }
-      header img { width: 96px; height: auto; }
-      h1 { font-size: 22px; margin: 12px 0 4px; }
-      .lead { color: #4b5563; margin: 0; font-size: 14px; }
-      .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 20px; margin-top: 16px; }
-      .card h2 { font-size: 17px; margin: 0 0 4px; }
-      .meta { color: #6b7280; font-size: 13px; margin: 0 0 12px; }
-      ol { margin: 8px 0 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
-      .btn { display: inline-block; padding: 11px 18px; border-radius: 10px; background: #111827; color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
-      .btn[aria-disabled="true"] { background: #9ca3af; pointer-events: none; }
-      .sw { color: #6b7280; font-size: 13px; font-style: italic; }
+      body { margin: 0; font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; background: var(--bg); color: var(--text); text-align: center; }
+      .hero { background: radial-gradient(900px 420px at 50% -20%, #0a3a8a 0%, var(--navy) 55%, var(--navy-deep) 100%); color: #fff; padding: 48px 16px 96px; }
+      .hero .logo { width: 84px; height: 84px; margin: 0 auto 16px; border-radius: 22px; background: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); }
+      .hero .logo img { width: 66px; height: 66px; }
+      .hero h1 { margin: 0; font-size: 26px; letter-spacing: 0.3px; }
+      .hero p { margin: 8px auto 0; max-width: 520px; font-size: 15px; line-height: 1.55; color: #b3c8ec; }
+      main { max-width: 760px; margin: -64px auto 0; padding: 0 16px 48px; }
+      .card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 24px 64px rgba(16, 36, 61, 0.12); padding: 32px 24px; display: flex; flex-direction: column; align-items: center; }
+      .platform-icon { width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; margin-bottom: 14px; background: #eef3fb; color: var(--primary); }
+      .card h2 { margin: 0; font-size: 20px; }
+      .meta { margin: 6px 0 20px; font-size: 13px; color: var(--muted); }
+      .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 240px; height: 48px; padding: 0 24px; border-radius: 12px; background: var(--primary-bright); color: #fff; font-weight: 600; font-size: 15px; text-decoration: none; transition: background 0.15s ease; }
+      .btn:hover { background: var(--primary); }
+      .btn[aria-disabled="true"] { background: #9aa9bc; pointer-events: none; }
+      .steps { list-style: none; margin: 24px auto 0; padding: 0; max-width: 460px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+      .steps li { margin: 0 0 8px; }
+      .steps b { color: var(--text); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 16px; }
+      .grid .card { padding: 26px 20px; box-shadow: none; }
+      .grid .platform-icon { background: #f1f3f6; color: #8a97a8; }
+      .grid h2 { font-size: 17px; color: #5b6b7e; }
+      .soon { display: inline-block; margin-top: 12px; padding: 6px 14px; border-radius: 999px; background: #fde2e3; color: #990711; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; }
+      .note { margin: 28px auto 0; max-width: 520px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+      footer { padding: 0 16px 32px; font-size: 12px; color: #8a97a8; }
     </style>
   </head>
   <body>
+    <header class="hero">
+      <div class="logo"><img src="/icon-192.png" alt="KITOMANGA LOGISTICS" /></div>
+      <h1>KITOMANGA LOGISTICS</h1>
+      <p>Install the management system on your computer. The app always opens the latest version of the system.</p>
+    </header>
+
     <main>
-      <header>
-        <img src="/icon-192.png" alt="KITOMANGA LOGISTICS" />
-        <h1>KITOMANGA LOGISTICS app</h1>
-        <p class="lead">Install the management system on your computer or phone. The app always opens the latest version of the system.</p>
-        <p class="lead sw">Sakinisha mfumo kwenye kompyuta au simu yako. App inafungua toleo jipya la mfumo kila mara.</p>
-      </header>
-
       <section class="card" id="windows">
+        <div class="platform-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.4 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.4z"/></svg>
+        </div>
         <h2>Windows PC</h2>
-        <p class="meta" data-version="windows">Not published yet</p>
-        <a class="btn" data-download="windows" aria-disabled="true" href="#">Download for Windows</a>
-        <ol>
-          <li>Open the downloaded <b>KITOMANGA-LOGISTICS-Windows-Setup.exe</b>.</li>
-          <li>If Windows shows "Windows protected your PC", click <b>More info</b> then <b>Run anyway</b>.</li>
-          <li>Open <b>KITOMANGA LOGISTICS</b> from the Start menu or desktop and sign in.</li>
+        <p class="meta" data-version="windows">Windows 10 and 11</p>
+        <a class="btn" data-download="windows" aria-disabled="true" href="#">
+          <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>
+          Download for Windows
+        </a>
+        <ol class="steps">
+          <li>1. Open the downloaded <b>KITOMANGA-LOGISTICS-Windows-Setup.exe</b>.</li>
+          <li>2. If Windows shows "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>.</li>
+          <li>3. Open <b>KITOMANGA LOGISTICS</b> from the Start menu or desktop and sign in.</li>
         </ol>
       </section>
 
-      <section class="card" id="android">
-        <h2>Android phone</h2>
-        <p class="meta" data-version="android">Not published yet</p>
-        <a class="btn" data-download="android" aria-disabled="true" href="#">Download APK for Android</a>
-        <ol>
-          <li>Open the downloaded <b>KITOMANGA-LOGISTICS-Android.apk</b>.</li>
-          <li>If asked, allow your browser to <b>install unknown apps</b>, then tap <b>Install</b>.</li>
-          <li>Open <b>KITOMANGA</b> from your apps and sign in.</li>
-        </ol>
-      </section>
+      <div class="grid">
+        <section class="card" id="android">
+          <div class="platform-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48 19.44 6.3a.5.5 0 0 0-.87-.5l-1.87 3.23A11.4 11.4 0 0 0 12 8c-1.69 0-3.28.37-4.7 1.03L5.43 5.8a.5.5 0 1 0-.87.5L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
+          </div>
+          <h2>Android</h2>
+          <span class="soon">Coming soon</span>
+        </section>
+        <section class="card" id="iphone">
+          <div class="platform-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.46-1.07-1.56-2.73-1.78-3.32-1.8-1.41-.14-2.76.83-3.48.83-.72 0-1.82-.81-3-.79a4.43 4.43 0 0 0-3.74 2.27c-1.6 2.77-.41 6.86 1.14 9.1.76 1.1 1.66 2.33 2.84 2.29 1.14-.05 1.57-.74 2.95-.74 1.37 0 1.76.74 2.96.71 1.23-.02 2-1.11 2.75-2.22.87-1.27 1.22-2.5 1.24-2.57-.03-.01-2.37-.91-2.3-3.62zM14.1 5.86c.62-.76 1.05-1.8.93-2.86-.9.04-2 .6-2.65 1.36-.58.67-1.09 1.75-.95 2.77 1 .08 2.04-.51 2.67-1.27z"/></svg>
+          </div>
+          <h2>iPhone &amp; iPad</h2>
+          <span class="soon">Coming soon</span>
+        </section>
+      </div>
 
-      <section class="card" id="iphone">
-        <h2>iPhone / iPad</h2>
-        <p class="meta">Add the system to your Home Screen from Safari</p>
-        <ol>
-          <li>Open <b>https://app.kitomangalogistics.com</b> in <b>Safari</b>.</li>
-          <li>Tap the <b>Share</b> button, then <b>Add to Home Screen</b>, then <b>Add</b>.</li>
-          <li>Open <b>KITOMANGA</b> from your Home Screen. It updates by itself.</li>
-        </ol>
-      </section>
-
-      <section class="card">
-        <h2>Updates</h2>
-        <p class="meta" style="margin:0">Changes to the system reach every installed app automatically. When a new version of the Windows or Android app itself is released, the app shows a "Download update" banner: download it and install it over the old one. Your sign-in and data stay the same.</p>
-      </section>
+      <p class="note">Changes to the system reach the app automatically. When a new version of the Windows app is released, it shows a <b>Download update</b> button: install it over the old one. Your sign-in and data stay the same.</p>
     </main>
+
+    <footer>&copy; <span id="year"></span> KITOMANGA LOGISTICS</footer>
+
     <script>
+      document.getElementById('year').textContent = new Date().getFullYear()
       fetch('/downloads/latest.json?t=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : {} })
         .then(function (manifest) {
-          ['windows', 'android'].forEach(function (platform) {
-            var release = manifest[platform]
-            if (!release || !release.url) return
-            var link = document.querySelector('[data-download="' + platform + '"]')
-            link.href = release.url
-            link.removeAttribute('aria-disabled')
-            document.querySelector('[data-version="' + platform + '"]').textContent = 'Version ' + release.version
-          })
+          var release = manifest.windows
+          if (!release || !release.url) return
+          var link = document.querySelector('[data-download="windows"]')
+          link.href = release.url
+          link.removeAttribute('aria-disabled')
+          document.querySelector('[data-version="windows"]').textContent = 'Version ' + release.version + ' · Windows 10 and 11'
         })
         .catch(function () {})
     </script>

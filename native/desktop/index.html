@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KITOMANGA LOGISTICS</title>
+    <!--
+      Start screen of the Windows app. It checks the connection, then opens
+      the live system. Colours mirror the --kml-* brand tokens in
+      src/index.css (this page ships inside the installer, so it cannot load
+      the web app's stylesheet).
+    -->
+    <style>
+      :root {
+        --navy: #022b6f;
+        --navy-deep: #011b47;
+        --primary: #023a99;
+        --primary-bright: #0a47a9;
+        --accent: #d90714;
+        --card: #0d2a57;
+        --card-border: rgba(255, 255, 255, 0.08);
+        --text: #ffffff;
+        --muted: #b3c8ec;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: flex; align-items: center; justify-content: center;
+        font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+        color: var(--text);
+        background: radial-gradient(1200px 600px at 50% -10%, #0a3a8a 0%, var(--navy) 45%, var(--navy-deep) 100%);
+        user-select: none; -webkit-user-select: none;
+      }
+      .card {
+        width: min(420px, calc(100vw - 48px));
+        padding: 36px 32px 28px;
+        border-radius: 18px;
+        background: var(--card);
+        border: 1px solid var(--card-border);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+        text-align: center;
+      }
+      .logo {
+        width: 88px; height: 88px; margin: 0 auto 18px;
+        border-radius: 22px; background: #fff;
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      }
+      .logo img { width: 70px; height: 70px; }
+      h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.4px; }
+      .sub { margin: 4px 0 26px; font-size: 13px; color: var(--muted); }
+      .progress { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+      .progress span {
+        display: block; height: 100%; width: 35%; border-radius: inherit;
+        background: linear-gradient(90deg, var(--primary-bright), #4e7bcb);
+        animation: slide 1.2s ease-in-out infinite;
+      }
+      @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
+      .status { margin: 14px 0 0; font-size: 13px; color: var(--muted); min-height: 18px; }
+      .offline { display: none; }
+      body.is-offline .loading { display: none; }
+      body.is-offline .offline { display: block; }
+      .icon {
+        width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 50%;
+        background: rgba(217, 7, 20, 0.15); color: #f28a90;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .offline h2 { margin: 0 0 6px; font-size: 17px; }
+      .offline p { margin: 0 0 22px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+      button {
+        width: 100%; height: 40px; border: 0; border-radius: 10px; cursor: pointer;
+        font: 600 14px "Segoe UI", system-ui, sans-serif; color: #fff;
+        background: var(--primary-bright); transition: background 0.15s ease;
+      }
+      button:hover { background: #2259b8; }
+      button:active { background: var(--primary); }
+      .version { margin-top: 18px; font-size: 11px; color: rgba(179, 200, 236, 0.6); }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="logo"><img src="logo.png" alt="" /></div>
+      <h1>KITOMANGA LOGISTICS</h1>
+      <p class="sub">Management System</p>
+
+      <section class="loading" aria-live="polite">
+        <div class="progress"><span></span></div>
+        <p class="status" id="status">Connecting…</p>
+      </section>
+
+      <section class="offline" aria-live="polite">
+        <div class="icon" aria-hidden="true">
+          <svg width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M2 8.82a15 15 0 0 1 4.17-2.65M10.66 5c4.01-.36 8.14.9 11.34 3.76M16.85 11.25a10 10 0 0 1 2.22 1.68M5 12.86a10 10 0 0 1 5.17-2.69M12 20h.01"/></svg>
+        </div>
+        <h2>No internet connection</h2>
+        <p>The system needs the internet to load your data. Check your connection and try again.</p>
+        <button id="retry" type="button">Try again</button>
+      </section>
+
+      <div class="version" id="version"></div>
+    </main>
+
+    <script>
+      var APP_URL = 'https://app.kitomangalogistics.com/'
+      var statusEl = document.getElementById('status')
+      var match = /KitomangaApp\/windows\/([\d.]+)/.exec(navigator.userAgent)
+      if (match) document.getElementById('version').textContent = 'Version ' + match[1]
+
+      function setOffline(offline) {
+        document.body.classList.toggle('is-offline', offline)
+      }
+
+      function connect() {
+        setOffline(false)
+        statusEl.textContent = 'Connecting…'
+        var timeout = new Promise(function (_, reject) { setTimeout(function () { reject(new Error('timeout')) }, 12000) })
+        var probe = fetch(APP_URL + 'version.json?t=' + Date.now(), { mode: 'no-cors', cache: 'no-store' })
+        Promise.race([probe, timeout])
+          .then(function () {
+            statusEl.textContent = 'Opening the system…'
+            window.location.replace(APP_URL)
+          })
+          .catch(function () { setOffline(true) })
+      }
+
+      document.getElementById('retry').addEventListener('click', connect)
+      window.addEventListener('online', connect)
+      connect()
+    </script>
+  </body>
+</html>
