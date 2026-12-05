@@ -212,6 +212,10 @@ function mapSettings(r: any): CompanySettings {
     businessType: r.business_type, defaultCurrency: r.default_currency,
     exchangeRatePolicy: r.exchange_rate_policy ?? 'REQUIRE_TODAY',
     defaultItemStickerSize: r.default_item_sticker_size ?? '60x40',
+    shippingLabelSize: r.shipping_label_size ?? '152x101',
+    labelWidthMm: Number(r.label_width_mm ?? 80),
+    labelHeightMm: Number(r.label_height_mm ?? 50),
+    labelGapMm: Number(r.label_gap_mm ?? 3),
     defaultOrigin: r.default_origin, defaultDestinationCountry: r.default_destination_country,
     supportedDestinationCities: r.supported_destination_cities ?? [],
     address: r.address, phone: r.phone, whatsapp: r.whatsapp ?? '', email: r.email, website: r.website,
@@ -1146,6 +1150,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (data.defaultCurrency !== undefined) patch.default_currency = data.defaultCurrency
     if (data.exchangeRatePolicy !== undefined) patch.exchange_rate_policy = data.exchangeRatePolicy
     if (data.defaultItemStickerSize !== undefined) patch.default_item_sticker_size = data.defaultItemStickerSize
+    if (data.shippingLabelSize !== undefined) patch.shipping_label_size = data.shippingLabelSize
+    if (data.labelWidthMm !== undefined) patch.label_width_mm = data.labelWidthMm
+    if (data.labelHeightMm !== undefined) patch.label_height_mm = data.labelHeightMm
+    if (data.labelGapMm !== undefined) patch.label_gap_mm = data.labelGapMm
     if (data.defaultOrigin !== undefined) patch.default_origin = data.defaultOrigin
     if (data.defaultDestinationCountry !== undefined) patch.default_destination_country = data.defaultDestinationCountry
     if (data.supportedDestinationCities !== undefined) patch.supported_destination_cities = data.supportedDestinationCities

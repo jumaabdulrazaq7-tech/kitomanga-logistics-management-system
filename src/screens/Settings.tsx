@@ -4,7 +4,7 @@ import type { Screen } from '../App'
 import { useAppStore } from '../store/useAppStore'
 import { canAccess, useAuthStore } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
-import type { CompanyBranch, CompanySettings, ExchangeRateSource, ItemStickerSize, ShipmentType } from '../types'
+import type { CompanyBranch, CompanySettings, ExchangeRateSource, ItemStickerSize, ShipmentType, ShippingLabelSize } from '../types'
 import { DEFAULT_SETTINGS, paymentMethodOptions } from '../types'
 import { hasPermission } from '../lib/permissions'
 import { normalizeDocumentPrefix, previewDatedNumber, previewRunningNumber } from '../lib/autoNumber'
@@ -49,6 +49,9 @@ export default function Settings({ onNavigate }: Props) {
       if (!/^#[0-9a-f]{6}$/i.test(cleaned[key])) { toast.error('Brand colours must be 6-digit hex values such as #023A99.'); return }
     }
     if (!cleaned.companyName.trim()) { toast.error('Company name is required.'); return }
+    if (!(cleaned.labelWidthMm >= 30 && cleaned.labelWidthMm <= 120 && cleaned.labelHeightMm >= 20 && cleaned.labelHeightMm <= 160 && cleaned.labelGapMm >= 0 && cleaned.labelGapMm <= 10)) {
+      toast.error('Label roll size must be 30-120mm wide, 20-160mm high, with a 0-10mm gap.'); return
+    }
     cleaned.paymentMethods = cleaned.paymentMethods.map(method => method.trim()).filter(Boolean)
     cleaned.branches = cleaned.branches.filter(branch => branch.name.trim())
     setSaving(true)
@@ -205,9 +208,24 @@ export default function Settings({ onNavigate }: Props) {
                     <option value="50x30">50mm x 30mm</option>
                     <option value="60x40">60mm x 40mm</option>
                     <option value="100x50">100mm x 50mm</option>
+                    <option value="roll">Label roll ({form.labelWidthMm}mm x {form.labelHeightMm}mm)</option>
                   </select>
                 </Field>
                 <p className="mt-2 text-xs text-slate-500">Used by Print Sticker and Print All Item Stickers. Labels print in black and white with minimal margins.</p>
+                <div className="mt-4">
+                  <Field label="Shipping Label Size">
+                    <select value={form.shippingLabelSize} onChange={event => setForm(current => ({ ...current, shippingLabelSize: event.target.value as ShippingLabelSize }))} className="form-input">
+                      <option value="152x101">152mm x 101mm (4 x 6 in)</option>
+                      <option value="roll">Label roll ({form.labelWidthMm}mm x {form.labelHeightMm}mm)</option>
+                    </select>
+                  </Field>
+                </div>
+                <div className="mt-4 grid grid-cols-3 gap-3">
+                  <Field label="Label width (mm)"><input type="number" min={30} max={120} step={0.5} value={form.labelWidthMm} onChange={event => setForm(current => ({ ...current, labelWidthMm: Number(event.target.value) }))} className="form-input" /></Field>
+                  <Field label="Label height (mm)"><input type="number" min={20} max={160} step={0.5} value={form.labelHeightMm} onChange={event => setForm(current => ({ ...current, labelHeightMm: Number(event.target.value) }))} className="form-input" /></Field>
+                  <Field label="Gap between labels (mm)"><input type="number" min={0} max={10} step={0.5} value={form.labelGapMm} onChange={event => setForm(current => ({ ...current, labelGapMm: Number(event.target.value) }))} className="form-input" /></Field>
+                </div>
+                <p className="mt-2 text-xs text-slate-500">Measure one label on the roll with a ruler. Receipt-style thermal printers cannot see the gap, so each printed page is label height plus gap. In the print dialog choose Actual size (100%), not Fit to page.</p>
                 <div className="mt-4"><SaveBar canEdit={canEdit} saving={saving} onSave={saveCompany} label="Save Printing Settings" /></div>
               </div>
             </SettingsCard>
