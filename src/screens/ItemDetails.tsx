@@ -42,7 +42,7 @@ export default function ItemDetails({ itemCode, onNavigate }: Props) {
 
   function printSticker() {
     const opened = printItemStickers([{ item, shipment, customer, copies }], settings)
-    opened ? toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`) : toast.error('The print window was blocked. Allow pop-ups and try again.')
+    opened ? toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`) : toast.error('Stickers could not be printed. Try again.')
   }
 
   async function addToBox() {

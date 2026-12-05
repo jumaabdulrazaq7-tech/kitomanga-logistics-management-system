@@ -97,11 +97,31 @@ export function printItemStickers(
   size: ItemStickerSize = settings.defaultItemStickerSize,
 ): boolean {
   if (!entries.length) return false
-  const popup = window.open('', '_blank', 'width=900,height=700')
-  if (!popup) return false
-  popup.document.open()
+  // Print from a hidden iframe instead of window.open(): pop-up windows are
+  // blocked by browsers and are not allowed at all inside the Windows
+  // desktop app (Tauri WebView2), which made "Print Sticker" fail there.
   const logoUrl = new URL(companyLogoUrl(settings.logoPath), window.location.href).href
-  popup.document.write(buildItemStickerHtml(entries, size, window.location.origin, logoUrl, true, settings.companyName))
-  popup.document.close()
+  const html = buildItemStickerHtml(entries, size, window.location.origin, logoUrl, false, settings.companyName)
+  document.querySelectorAll('iframe[data-kml-sticker-print]').forEach(frame => frame.remove())
+  const frame = document.createElement('iframe')
+  frame.setAttribute('data-kml-sticker-print', '')
+  frame.setAttribute('aria-hidden', 'true')
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'
+  let printed = false
+  frame.onload = () => {
+    const view = frame.contentWindow
+    if (!view || printed) return
+    printed = true
+    const cleanup = () => setTimeout(() => frame.remove(), 500)
+    view.addEventListener('afterprint', cleanup, { once: true })
+    setTimeout(() => frame.remove(), 120_000)
+    // Give the QR/barcode images a moment to paint before the dialog opens.
+    setTimeout(() => {
+      view.focus()
+      view.print()
+    }, 250)
+  }
+  frame.srcdoc = html
+  document.body.appendChild(frame)
   return true
 }
