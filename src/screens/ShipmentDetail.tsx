@@ -392,13 +392,13 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
   async function handlePrintReceipt() { await printShipmentReceipt(shipment, customer, shipmentPayments, settings, shipmentExtraCharges); toast.success('Receipt generated!') }
   function handlePrintAllItemStickers() {
     const opened = printItemStickers(shipment.items.map(item => ({ item, shipment, customer, copies: 1 })), settings)
-    opened ? toast.success(`${shipment.items.length} item stickers prepared.`) : toast.error('The print window was blocked. Allow pop-ups and try again.')
+    opened ? toast.success(`${shipment.items.length} item stickers prepared.`) : toast.error('Stickers could not be printed. Try again.')
   }
   function handlePrintItemSticker(itemCode: string, copies = 1) {
     const item = shipment.items.find(candidate => candidate.itemCode === itemCode)
     if (!item) return
     const opened = printItemStickers([{ item, shipment, customer, copies }], settings)
-    opened ? toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`) : toast.error('The print window was blocked. Allow pop-ups and try again.')
+    opened ? toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`) : toast.error('Stickers could not be printed. Try again.')
   }
 
   return (
