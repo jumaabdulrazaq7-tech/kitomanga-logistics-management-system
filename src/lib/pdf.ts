@@ -468,6 +468,7 @@ export async function printShippingLabel(
   settings: CompanySettings,
   mode: 'download' | 'view' = 'download'
 ): Promise<string> {
+  if (settings.shippingLabelSize === 'roll') return printRollShippingLabel(shipment, customer, settings, mode)
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [152, 101] })
   const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
   doc.setFillColor(248, 249, 250)
@@ -560,6 +561,84 @@ export async function printShippingLabel(
   doc.setTextColor(140, 140, 140)
   doc.text(`Printed: ${new Date().toLocaleDateString()}`, 144, 96, { align: 'right' })
   doc.setTextColor(0, 0, 0)
+
+  if (mode === 'view') return blobUrl(doc)
+  doc.save(`label-${shipment.trackingNumber}.pdf`)
+  return ''
+}
+
+/**
+ * Compact shipping label for the office's thermal label roll (for example
+ * 80 x 50mm). Drawn on an 80 x 50 grid and scaled to the configured label;
+ * each PDF page is label height + gap because receipt-style thermal printers
+ * cannot detect the gap between labels. Pure black prints cleanly on thermal
+ * paper, so this layout does not use brand colours.
+ */
+async function printRollShippingLabel(
+  shipment: Shipment,
+  customer: Customer | undefined,
+  settings: CompanySettings,
+  mode: 'download' | 'view',
+): Promise<string> {
+  const width = settings.labelWidthMm
+  const height = settings.labelHeightMm
+  const gap = settings.labelGapMm
+  const doc = new jsPDF({ orientation: width > height + gap ? 'landscape' : 'portrait', unit: 'mm', format: [width, height + gap] })
+  const sx = width / 80
+  const sy = height / 50
+  const fs = Math.min(sx, sy)
+  // Keep content inside the ~72mm a receipt-style printer can reach.
+  const left = Math.max(3, (width - 72) / 2 + 1) / sx
+  const right = 80 - left
+  const X = (x: number) => x * sx
+  const Y = (y: number) => y * sy
+  const fit = (text: string, maxWidth: number) => {
+    let value = text
+    while (value.length > 1 && doc.getTextWidth(value) > X(maxWidth)) value = value.slice(0, -1)
+    return value === text ? value : `${value.slice(0, -1)}…`
+  }
+  const text = (value: string, x: number, y: number, size: number, style: 'bold' | 'normal', maxWidth = right - x) => {
+    doc.setFontSize(size * fs)
+    doc.setFont('helvetica', style)
+    doc.text(fit(value, maxWidth), X(x), Y(y))
+  }
+
+  doc.setFillColor(0, 0, 0)
+  doc.rect(0, 0, width, Y(9), 'F')
+  doc.setTextColor(255, 255, 255)
+  text(settings.companyName, left, 4.6, 8, 'bold')
+  text('SHIPPING LABEL', left, 7.6, 5, 'normal')
+  doc.setTextColor(0, 0, 0)
+
+  const qrSize = 19
+  const qrX = right - qrSize
+  text(shipment.trackingNumber, left, 14, 9, 'bold', qrX - left - 1)
+  doc.setFillColor(0, 0, 0)
+  doc.roundedRect(X(left), Y(15.6), X(20), Y(4.4), 0.8, 0.8, 'F')
+  doc.setTextColor(255, 255, 255)
+  text(shipment.shipmentType.toUpperCase(), left + 1.5, 18.7, 5.5, 'bold', 18)
+  doc.setTextColor(0, 0, 0)
+
+  const labelQr = await qrPngDataUrl(trackingVerifyUrl(shipment.trackingNumber), 160)
+  if (labelQr) doc.addImage(labelQr, 'PNG', X(qrX), Y(10.5), X(qrSize) * Math.min(1, sy / sx), X(qrSize) * Math.min(1, sy / sx))
+
+  text('FROM:', left, 24.5, 6, 'bold')
+  text(shipment.origin, left + 9, 24.5, 6.5, 'normal', qrX - left - 10)
+  text('TO:', left, 29, 6, 'bold')
+  text(`${shipment.destinationCity}, ${shipment.destination || settings.defaultDestinationCountry}`, left + 9, 29, 6.5, 'normal', qrX - left - 10)
+
+  doc.setDrawColor(0, 0, 0)
+  doc.setLineWidth(0.2)
+  doc.line(X(left), Y(31.5), X(right), Y(31.5))
+  const column = (right - left) / 3
+  text(`${shipment.weightKg} kg`, left, 35.5, 7, 'bold', column - 1)
+  text(`${shipment.volumeCbm} cbm`, left + column, 35.5, 7, 'bold', column - 1)
+  text(`${shipment.pcs} pcs`, left + column * 2, 35.5, 7, 'bold', column - 1)
+  doc.line(X(left), Y(37.5), X(right), Y(37.5))
+
+  text('CONSIGNEE', left, 41, 5, 'bold')
+  text(customer?.company || customer?.name || 'N/A', left, 44.6, 7, 'bold')
+  text(customer ? [customer.name, customer.phone].filter(Boolean).join(' | ') : '', left, 48, 6, 'normal')
 
   if (mode === 'view') return blobUrl(doc)
   doc.save(`label-${shipment.trackingNumber}.pdf`)

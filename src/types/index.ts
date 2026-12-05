@@ -16,7 +16,8 @@ export type PricingUnit = 'KG' | 'CBM'
 export type ShipmentItemUnit = 'PCS' | 'BOX' | 'CARTON' | 'BAG' | 'SET' | 'PALLET' | 'UNIT' | 'OTHER'
 export type ExchangeRatePolicy = 'REQUIRE_TODAY' | 'LATEST_APPROVED'
 export type ExchangeRateSource = 'MANUAL' | 'API' | 'OVERRIDE'
-export type ItemStickerSize = '50x30' | '60x40' | '100x50'
+export type ItemStickerSize = '50x30' | '60x40' | '100x50' | 'roll'
+export type ShippingLabelSize = '152x101' | 'roll'
 export type CargoCategory =
   | 'General Cargo' | 'Electronics' | 'Household Items'
   | 'Documents' | 'Commercial Goods' | 'Fragile Items'
@@ -460,6 +461,10 @@ export interface CompanySettings {
   defaultCurrency: Currency
   exchangeRatePolicy: ExchangeRatePolicy
   defaultItemStickerSize: ItemStickerSize
+  shippingLabelSize: ShippingLabelSize
+  labelWidthMm: number
+  labelHeightMm: number
+  labelGapMm: number
   defaultOrigin: string
   defaultDestinationCountry: string
   supportedDestinationCities: string[]
@@ -521,6 +526,10 @@ export const DEFAULT_SETTINGS: CompanySettings = {
   defaultCurrency: 'TZS',
   exchangeRatePolicy: 'REQUIRE_TODAY',
   defaultItemStickerSize: '60x40',
+  shippingLabelSize: '152x101',
+  labelWidthMm: 80,
+  labelHeightMm: 50,
+  labelGapMm: 3,
   defaultOrigin: 'Dubai, UAE',
   defaultDestinationCountry: 'Tanzania',
   supportedDestinationCities: [
