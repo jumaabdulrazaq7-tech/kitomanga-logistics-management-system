@@ -51,3 +51,10 @@ test('buildLabelJob splits feeds longer than 255 dots', () => {
   const feeds = job.flatMap((byte, i) => (byte === 0x1b && job[i + 1] === 0x4a ? [job[i + 2]] : []))
   assert.deepEqual(feeds, [255, 65])
 })
+
+test('buildLabelJob handles the largest allowed label (120 x 160mm) without overflowing', () => {
+  const width = 576, height = 160 * 8
+  const label = toMonoBitmap(new Uint8ClampedArray(width * height * 4), width, height)
+  const job = buildLabelJob([label, label], 3)
+  assert.ok(job.length > 2 * (width / 8) * height)
+})

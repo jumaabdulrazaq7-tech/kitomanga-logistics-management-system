@@ -70,8 +70,10 @@ export function buildLabelJob(labels: MonoBitmap[], gapMm: number): Uint8Array {
   const bytes: number[] = [ESC, 0x40] // ESC @: reset
   bytes.push(ESC, 0x33, 0) // ESC 3 0: no extra line spacing between bands
   for (const label of labels) {
-    bytes.push(...rasterBands(label))
-    bytes.push(...feedDots(gapMm * DOTS_PER_MM))
+    // Append byte by byte: spreading a whole label (tens of thousands of
+    // bytes) into push() can exceed the engine's argument limit.
+    for (const byte of rasterBands(label)) bytes.push(byte)
+    for (const byte of feedDots(gapMm * DOTS_PER_MM)) bytes.push(byte)
   }
   bytes.push(ESC, 0x32) // ESC 2: default line spacing again
   return Uint8Array.from(bytes)
