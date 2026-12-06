@@ -56,7 +56,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build Windows installer
         working-directory: desktop/src-tauri
-        run: pnpm exec tauri build --bundles nsis
+        # desktop/src-tauri has no package.json, so `pnpm exec` there cannot
+        # see the repository's node_modules/.bin ("tauri" not found). Call the
+        # CLI from the root install directly instead.
+        run: node ../../node_modules/@tauri-apps/cli/tauri.js build --bundles nsis
       - name: Collect installer
         shell: bash
         run: cp desktop/src-tauri/target/release/bundle/nsis/*-setup.exe windows-setup.exe
