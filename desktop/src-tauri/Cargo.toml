@@ -1,6 +1,6 @@
 [package]
 name = "kitomanga-desktop"
-version = "1.0.1"
+version = "1.0.2"
 description = "KITOMANGA LOGISTICS Management System for Windows"
 edition = "2021"
 publish = false
