@@ -8,8 +8,13 @@
 
 use tauri::Manager;
 
+mod raw_printer;
+
 fn main() {
     tauri::Builder::default()
+        // Label printing straight to the office's thermal printer (no print
+        // dialog); the live web app calls these only from the main window.
+        .invoke_handler(tauri::generate_handler![raw_printer::list_printers, raw_printer::print_raw])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(windows)]

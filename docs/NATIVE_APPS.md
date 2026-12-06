@@ -31,6 +31,18 @@ Staff download page: **https://app.kitomangalogistics.com/downloads/**
    *"New Android/Windows app version"* with a *Download update* button.
    Installing over the old app keeps the user signed in.
 
+## Direct label printing (Windows 1.0.2+)
+
+The Windows shell exposes two commands to the live web app only
+(`desktop/src-tauri/capabilities/label-printing.json`): `list_printers` and
+`print_raw`, which sends bytes to a printer as a RAW job. The web app draws
+item stickers and shipping labels at 8 dots/mm (`src/lib/labelRaster.ts`),
+turns them into ESC/POS raster commands (`src/lib/escpos.ts`) and feeds the
+label gap after each one, so labels print at the label-roll size from
+Settings -> Printing without the print dialog. Each PC picks its label
+printer under Settings -> Printing -> Direct Label Printing (stored on that
+PC). Browsers and older app versions keep using the print dialog.
+
 Each shell adds `KitomangaApp/<platform>/<version>` to its user agent; see
 `src/lib/appUpdate.ts` and `src/components/AppUpdateBanner.tsx`.
 
