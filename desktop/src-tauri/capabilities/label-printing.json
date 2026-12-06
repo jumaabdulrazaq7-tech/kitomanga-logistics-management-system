@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "label-printing",
+  "description": "Lets the live web app list printers and send label print jobs straight to a printer. Nothing else native is exposed.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://app.kitomangalogistics.com", "https://app.kitomangalogistics.com/*"]
+  },
+  "permissions": ["allow-list-printers", "allow-print-raw"]
+}

@@ -8,8 +8,9 @@ import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import EditShipmentModal from '../components/EditShipmentModal'
 import { QRCodeSVG } from 'qrcode.react'
-import { generateInvoicePDF, printShippingLabel, printPaymentReceipt, printShipmentReceipt } from '../lib/pdf'
-import { itemQrUrl, printItemStickers } from '../lib/itemStickers'
+import { generateInvoicePDF, printPaymentReceipt, printShipmentReceipt } from '../lib/pdf'
+import { itemQrUrl } from '../lib/itemStickers'
+import { printShippingLabelAuto, printStickers } from '../lib/directPrint'
 import { allocatedQuantity, availableQuantity, formatPackingQuantity, shipmentPackingSummary } from '../lib/packing'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
@@ -388,16 +389,20 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
     }
   }
 
-  async function handlePrintLabel() { await printShippingLabel(shipment, customer, settings); toast.success('Label generated!') }
+  async function handlePrintLabel() {
+    const result = await printShippingLabelAuto(shipment, customer, settings)
+    if (result === 'direct') toast.success('Label sent to the printer.')
+    else if (result === 'pdf') toast.success('Label generated!')
+  }
   async function handlePrintReceipt() { await printShipmentReceipt(shipment, customer, shipmentPayments, settings, shipmentExtraCharges); toast.success('Receipt generated!') }
-  function handlePrintAllItemStickers() {
-    const opened = printItemStickers(shipment.items.map(item => ({ item, shipment, customer, copies: 1 })), settings)
+  async function handlePrintAllItemStickers() {
+    const opened = await printStickers(shipment.items.map(item => ({ item, shipment, customer, copies: 1 })), settings)
     opened ? toast.success(`${shipment.items.length} item stickers prepared.`) : toast.error('Stickers could not be printed. Try again.')
   }
-  function handlePrintItemSticker(itemCode: string, copies = 1) {
+  async function handlePrintItemSticker(itemCode: string, copies = 1) {
     const item = shipment.items.find(candidate => candidate.itemCode === itemCode)
     if (!item) return
-    const opened = printItemStickers([{ item, shipment, customer, copies }], settings)
+    const opened = await printStickers([{ item, shipment, customer, copies }], settings)
     opened ? toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`) : toast.error('Stickers could not be printed. Try again.')
   }
 

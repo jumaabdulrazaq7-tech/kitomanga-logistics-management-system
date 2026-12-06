@@ -10,6 +10,7 @@ import { hasPermission } from '../lib/permissions'
 import { normalizeDocumentPrefix, previewDatedNumber, previewRunningNumber } from '../lib/autoNumber'
 import { companyLogoUrl } from '../lib/companyBranding'
 import PageHeader from '../components/PageHeader'
+import { canPrintDirect, getDirectPrinter, listPrinters, printTestLabel, setDirectPrinter } from '../lib/directPrint'
 
 type SettingsTab = 'company' | 'branding' | 'documents' | 'shipping' | 'exchange' | 'printing'
 
@@ -229,6 +230,7 @@ export default function Settings({ onNavigate }: Props) {
                 <div className="mt-4"><SaveBar canEdit={canEdit} saving={saving} onSave={saveCompany} label="Save Printing Settings" /></div>
               </div>
             </SettingsCard>
+            <DirectPrintCard settings={form} />
           </div>
         )}
       </div>
@@ -247,6 +249,56 @@ function readLogo(file: File, onLoaded: (dataUrl: string) => void) {
   reader.onload = () => { if (typeof reader.result === 'string') onLoaded(reader.result) }
   reader.onerror = () => toast.error('The logo could not be read.')
   reader.readAsDataURL(file)
+}
+
+function DirectPrintCard({ settings }: { settings: CompanySettings }) {
+  const available = canPrintDirect()
+  const [printers, setPrinters] = useState<string[]>([])
+  const [printer, setPrinter] = useState(() => getDirectPrinter() ?? '')
+  const [busy, setBusy] = useState(false)
+
+  async function refresh() {
+    try { setPrinters(await listPrinters()) }
+    catch (error) { toast.error(error instanceof Error ? error.message : String(error)) }
+  }
+  useEffect(() => { if (available) void refresh() }, [available])
+
+  function choose(name: string) {
+    setPrinter(name)
+    setDirectPrinter(name || null)
+    toast.success(name ? `Labels will print straight to ${name} on this computer.` : 'Labels will use the print dialog on this computer.')
+  }
+
+  async function test() {
+    if (!printer) { toast.error('Choose the label printer first.'); return }
+    setBusy(true)
+    try { await printTestLabel(printer, settings); toast.success('Test label sent.') }
+    catch (error) { toast.error(`Test print failed: ${error instanceof Error ? error.message : String(error)}`) }
+    finally { setBusy(false) }
+  }
+
+  return (
+    <SettingsCard title="Direct Label Printing (this computer)">
+      {!available ? (
+        <p className="text-sm text-slate-500">Available in the KITOMANGA Windows app (version 1.0.2 or newer). Labels then print straight to the thermal printer at the label roll size above, without the print dialog. In a web browser, labels use the print dialog.</p>
+      ) : (
+        <div className="max-w-xl space-y-3">
+          <Field label="Label printer">
+            <div className="flex gap-2">
+              <select value={printer} onChange={event => choose(event.target.value)} className="form-input">
+                <option value="">Off - use the print dialog</option>
+                {printer && !printers.includes(printer) && <option value={printer}>{printer} (not found)</option>}
+                {printers.map(name => <option key={name} value={name}>{name}</option>)}
+              </select>
+              <button type="button" onClick={() => void refresh()} className="secondary-button whitespace-nowrap">Refresh</button>
+            </div>
+          </Field>
+          <button type="button" disabled={!printer || busy} onClick={() => void test()} className="primary-button disabled:opacity-50">{busy ? 'Printing...' : 'Print test label'}</button>
+          <p className="text-xs text-slate-500">Saved on this computer only. Item stickers and shipping labels then print at {settings.labelWidthMm} x {settings.labelHeightMm}mm with a {settings.labelGapMm}mm gap. If labels creep up or down over several prints, adjust the gap above by 0.5mm and save.</p>
+        </div>
+      )}
+    </SettingsCard>
+  )
 }
 
 function SaveBar({ canEdit, saving, onSave, label }: { canEdit: boolean; saving: boolean; onSave: () => void; label: string }) {
