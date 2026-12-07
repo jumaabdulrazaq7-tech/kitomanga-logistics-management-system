@@ -4,7 +4,7 @@
 // on this PC, printing falls back to the print dialog.
 import toast from 'react-hot-toast'
 import type { CompanySettings, Customer, Shipment } from '../types'
-import { buildLabelJob, type MonoBitmap } from './escpos'
+import { buildFeedJob, buildLabelJob, type LabelJobOptions, type MonoBitmap } from './escpos'
 import { printItemStickers, type StickerEntry } from './itemStickers'
 import { itemStickerBitmap, shippingLabelBitmap, type LabelRoll } from './labelRaster'
 import { printShippingLabel } from './pdf'
@@ -12,6 +12,25 @@ import { printShippingLabel } from './pdf'
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>
 
 const PRINTER_KEY = 'kml.directLabelPrinter'
+const ALIGNMENT_KEY = 'kml.directLabelAlignment'
+
+/** How labels line up on this PC's printer (each printer and roll differs). */
+export interface LabelAlignment { gapSensor: boolean }
+
+const DEFAULT_ALIGNMENT: LabelAlignment = { gapSensor: false }
+
+export function getLabelAlignment(): LabelAlignment {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ALIGNMENT_KEY) ?? '{}') as Partial<LabelAlignment>
+    return { gapSensor: saved.gapSensor === true }
+  } catch {
+    return { ...DEFAULT_ALIGNMENT }
+  }
+}
+
+export function setLabelAlignment(alignment: LabelAlignment) {
+  try { localStorage.setItem(ALIGNMENT_KEY, JSON.stringify(alignment)) } catch { /* not remembered */ }
+}
 
 function tauriInvoke(): Invoke | null {
   const w = window as unknown as {
@@ -50,11 +69,31 @@ function rollOf(settings: CompanySettings): LabelRoll {
   return { width: settings.labelWidthMm, height: settings.labelHeightMm, gap: settings.labelGapMm }
 }
 
-async function send(printer: string, labels: MonoBitmap[], gapMm: number, jobName: string) {
+async function sendBytes(printer: string, job: Uint8Array, jobName: string) {
   const invoke = tauriInvoke()
   if (!invoke) throw new Error('Direct printing needs the KITOMANGA Windows app.')
-  const job = buildLabelJob(labels, gapMm)
   await invoke('print_raw', { printer, data: Array.from(job), jobName })
+}
+
+async function send(printer: string, labels: MonoBitmap[], gapMm: number, jobName: string, alignment: LabelJobOptions = getLabelAlignment()) {
+  await sendBytes(printer, buildLabelJob(labels, gapMm, alignment), jobName)
+}
+
+/** Moves the paper forward so a label's top can be lined up with the print head. */
+export async function feedPaper(printer: string, mm: number): Promise<void> {
+  await sendBytes(printer, buildFeedJob(mm), 'KITOMANGA paper feed')
+}
+
+/**
+ * One-off correction after a print started `startedLowMm` below the top of
+ * its label: feeds the rest of that label and its gap, so the print head sits
+ * at the top of the next label. Labels after that stay aligned, because every
+ * print ends exactly one label further on.
+ */
+export function realignFeedMm(startedLowMm: number, settings: CompanySettings): number {
+  const pitch = settings.labelHeightMm + settings.labelGapMm
+  const low = ((startedLowMm % pitch) + pitch) % pitch
+  return low === 0 ? 0 : pitch - low
 }
 
 function directTarget(): string | null {
@@ -103,7 +142,7 @@ export async function printShippingLabelAuto(shipment: Shipment, customer: Custo
 }
 
 /** Prints one sample sticker so staff can check size and alignment. */
-export async function printTestLabel(printer: string, settings: CompanySettings): Promise<void> {
+export async function printTestLabel(printer: string, settings: CompanySettings, alignment: LabelAlignment = getLabelAlignment()): Promise<void> {
   const roll = rollOf(settings)
   const now = new Date()
   const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
@@ -119,5 +158,5 @@ export async function printTestLabel(printer: string, settings: CompanySettings)
     copies: 1,
   }
   const { bitmap } = await itemStickerBitmap(entry, roll, settings)
-  await send(printer, [bitmap], roll.gap, 'KITOMANGA test label')
+  await send(printer, [bitmap], roll.gap, 'KITOMANGA test label', alignment)
 }

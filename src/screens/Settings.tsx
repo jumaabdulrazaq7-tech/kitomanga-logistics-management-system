@@ -10,7 +10,7 @@ import { hasPermission } from '../lib/permissions'
 import { normalizeDocumentPrefix, previewDatedNumber, previewRunningNumber } from '../lib/autoNumber'
 import { companyLogoUrl } from '../lib/companyBranding'
 import PageHeader from '../components/PageHeader'
-import { canPrintDirect, getDirectPrinter, listPrinters, printTestLabel, setDirectPrinter } from '../lib/directPrint'
+import { canPrintDirect, feedPaper, getDirectPrinter, getLabelAlignment, listPrinters, printTestLabel, realignFeedMm, setDirectPrinter, setLabelAlignment, type LabelAlignment } from '../lib/directPrint'
 
 type SettingsTab = 'company' | 'branding' | 'documents' | 'shipping' | 'exchange' | 'printing'
 
@@ -256,6 +256,21 @@ function DirectPrintCard({ settings }: { settings: CompanySettings }) {
   const [printers, setPrinters] = useState<string[]>([])
   const [printer, setPrinter] = useState(() => getDirectPrinter() ?? '')
   const [busy, setBusy] = useState(false)
+  const [alignment, setAlignment] = useState<LabelAlignment>(() => getLabelAlignment())
+  const [startedLow, setStartedLow] = useState(0)
+
+  function updateAlignment(next: LabelAlignment) {
+    setAlignment(next)
+    setLabelAlignment(next)
+  }
+
+  async function feed(mm: number) {
+    if (!printer) { toast.error('Choose the label printer first.'); return }
+    setBusy(true)
+    try { await feedPaper(printer, mm) }
+    catch (error) { toast.error(`Feed failed: ${error instanceof Error ? error.message : String(error)}`) }
+    finally { setBusy(false) }
+  }
 
   async function refresh() {
     try { setPrinters(await listPrinters()) }
@@ -272,7 +287,7 @@ function DirectPrintCard({ settings }: { settings: CompanySettings }) {
   async function test() {
     if (!printer) { toast.error('Choose the label printer first.'); return }
     setBusy(true)
-    try { await printTestLabel(printer, settings); toast.success('Test label sent.') }
+    try { await printTestLabel(printer, settings, alignment); toast.success('Test label sent.') }
     catch (error) { toast.error(`Test print failed: ${error instanceof Error ? error.message : String(error)}`) }
     finally { setBusy(false) }
   }
@@ -293,6 +308,27 @@ function DirectPrintCard({ settings }: { settings: CompanySettings }) {
               <button type="button" onClick={() => void refresh()} className="secondary-button whitespace-nowrap">Refresh</button>
             </div>
           </Field>
+          <div className="rounded-lg border border-slate-200 p-3 space-y-3">
+            <p className="text-sm font-semibold text-slate-700">Line labels up with the paper</p>
+            <ol className="list-decimal pl-5 text-xs text-slate-600 space-y-1">
+              <li>Print a test label (below).</li>
+              <li>If it does not start at the top of a label, measure how many mm below the top it started, enter it here and press <strong>Re-align</strong>. The paper moves on to the top of the next label once; every print after that ends exactly one label further on.</li>
+              <li>Peel printed labels off the backing instead of tearing the roll: tearing pulls the paper and the labels go out of line again (then re-align).</li>
+              <li>If prints creep up or down over several labels, change the gap above by 0.5mm and save.</li>
+            </ol>
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="Print started this many mm low">
+                <input type="number" min={0} max={settings.labelHeightMm + settings.labelGapMm} step={0.5} value={startedLow} onChange={event => setStartedLow(Math.max(0, Number(event.target.value) || 0))} className="form-input w-32" />
+              </Field>
+              <button type="button" disabled={!printer || busy || startedLow <= 0} onClick={() => void feed(realignFeedMm(startedLow, settings))} className="secondary-button disabled:opacity-50">Re-align</button>
+              <button type="button" disabled={!printer || busy} onClick={() => void feed(1)} className="secondary-button disabled:opacity-50">Feed 1mm</button>
+              <button type="button" disabled={!printer || busy} onClick={() => void feed(settings.labelHeightMm + settings.labelGapMm)} className="secondary-button disabled:opacity-50">Feed 1 label</button>
+            </div>
+            <label className="flex items-start gap-2 text-xs text-slate-600">
+              <input type="checkbox" checked={alignment.gapSensor} onChange={event => updateAlignment({ ...alignment, gapSensor: event.target.checked })} className="mt-0.5" />
+              <span>Use the printer's label-gap sensor (the printer finds the next label by itself, so labels stay in line even after tearing). Not every printer supports it: try it with two test labels and switch it off if the paper does not stop at the next label.</span>
+            </label>
+          </div>
           <button type="button" disabled={!printer || busy} onClick={() => void test()} className="primary-button disabled:opacity-50">{busy ? 'Printing...' : 'Print test label'}</button>
           <p className="text-xs text-slate-500">Saved on this computer only. Item stickers and shipping labels then print at {settings.labelWidthMm} x {settings.labelHeightMm}mm with a {settings.labelGapMm}mm gap. If labels creep up or down over several prints, adjust the gap above by 0.5mm and save.</p>
         </div>
