@@ -61,20 +61,34 @@ function feedDots(dots: number): number[] {
   return out
 }
 
+export interface LabelJobOptions {
+  /**
+   * Use the printer's own label-gap sensor (GS FF: feed to the next label)
+   * instead of feeding a measured gap. Only some printers support it.
+   */
+  gapSensor?: boolean
+}
+
 /**
  * One print job for several labels. Each label image is exactly one label
- * high; after it the paper moves on by the gap, so the next label starts at
- * the top of the next sticker on the roll.
+ * high; after it the paper moves on by the gap (or to the next label, with
+ * the gap sensor), so the next label starts at the top of the next sticker.
  */
-export function buildLabelJob(labels: MonoBitmap[], gapMm: number): Uint8Array {
+export function buildLabelJob(labels: MonoBitmap[], gapMm: number, options: LabelJobOptions = {}): Uint8Array {
   const bytes: number[] = [ESC, 0x40] // ESC @: reset
   bytes.push(ESC, 0x33, 0) // ESC 3 0: no extra line spacing between bands
   for (const label of labels) {
     // Append byte by byte: spreading a whole label (tens of thousands of
     // bytes) into push() can exceed the engine's argument limit.
     for (const byte of rasterBands(label)) bytes.push(byte)
-    for (const byte of feedDots(gapMm * DOTS_PER_MM)) bytes.push(byte)
+    if (options.gapSensor) bytes.push(GS, 0x0c) // GS FF: feed to the next label
+    else for (const byte of feedDots(gapMm * DOTS_PER_MM)) bytes.push(byte)
   }
   bytes.push(ESC, 0x32) // ESC 2: default line spacing again
   return Uint8Array.from(bytes)
+}
+
+/** Only moves the paper forward, for lining the roll up with the print head. */
+export function buildFeedJob(mm: number): Uint8Array {
+  return Uint8Array.from([ESC, 0x40, ...feedDots(mm * DOTS_PER_MM)])
 }

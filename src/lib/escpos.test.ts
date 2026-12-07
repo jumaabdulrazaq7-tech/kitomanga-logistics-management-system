@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildLabelJob, toMonoBitmap } from './escpos.ts'
+import { buildFeedJob, buildLabelJob, toMonoBitmap } from './escpos.ts'
 
 function rgba(width: number, height: number, black: (x: number, y: number) => boolean): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(width * height * 4)
@@ -57,4 +57,16 @@ test('buildLabelJob handles the largest allowed label (120 x 160mm) without over
   const label = toMonoBitmap(new Uint8ClampedArray(width * height * 4), width, height)
   const job = buildLabelJob([label, label], 3)
   assert.ok(job.length > 2 * (width / 8) * height)
+})
+
+test('buildLabelJob can use the printer gap sensor instead of a measured gap', () => {
+  const label = toMonoBitmap(rgba(8, 1, () => false), 8, 1)
+  const job = [...buildLabelJob([label], 3, { gapSensor: true })]
+  assert.deepEqual(job.slice(0, 5), [0x1b, 0x40, 0x1b, 0x33, 0])
+  assert.deepEqual(job.slice(-4), [0x1d, 0x0c, 0x1b, 0x32])
+  assert.ok(!job.some((byte, i) => byte === 0x1b && job[i + 1] === 0x4a && job[i + 2] === 24))
+})
+
+test('buildFeedJob only resets and feeds', () => {
+  assert.deepEqual([...buildFeedJob(5)], [0x1b, 0x40, 0x1b, 0x4a, 40])
 })
