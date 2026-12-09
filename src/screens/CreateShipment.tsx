@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
 import { findApplicableExchangeRate } from '../lib/exchangeRateService'
-import { calculateBaseAmount, calculateCbm, invoiceAmountFor } from '../lib/pricing'
+import { calculateBaseAmount, calculateCbm, invoiceAmountFor, itemLineAmountUsd, perItemAmountUsd, shipmentBaseAmountUsd } from '../lib/pricing'
 import { useAppStore } from '../store/useAppStore'
 import { canAccess, useAuthStore } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
@@ -155,9 +155,18 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const configuredRate = getShippingRate(shippingMethod, today)
   const canOverride = canAccess(currentUser?.role, 'shipment.rate_override')
   const pricingUnit = shippingMethod === 'Air Cargo' ? 'KG' : 'CBM'
-  const measurement = shippingMethod === 'Air Cargo' ? weightKg : totalCbm
-  const appliedRate = overrideEnabled ? overrideRate : configuredRate ? String(configuredRate.rate) : ''
-  const baseAmountUsd = measurement && appliedRate ? calculateBaseAmount(measurement, appliedRate) : '0.00'
+  // Items charged per piece (e.g. phones) are priced quantity x price per piece;
+  // the weight/CBM rate covers the rest. When every item is per piece there is
+  // no weight/CBM charge at all.
+  const perItemItems = items.filter(item => item.chargeBasis === 'PER_ITEM')
+  const hasPerItem = perItemItems.length > 0
+  const allPerItem = items.length > 0 && perItemItems.length === items.length
+  const measurement = allPerItem ? '0' : shippingMethod === 'Air Cargo' ? weightKg : totalCbm
+  const rateOverridden = overrideEnabled && !allPerItem
+  const appliedRate = rateOverridden ? overrideRate : configuredRate ? String(configuredRate.rate) : ''
+  const freightUsd = Number(measurement) > 0 && Number(appliedRate) > 0 ? calculateBaseAmount(measurement, appliedRate) : '0.00'
+  const perItemUsd = perItemAmountUsd(items)
+  const baseAmountUsd = shipmentBaseAmountUsd(measurement, appliedRate || 0, items)
   const applicableFx = findApplicableExchangeRate(exchangeRates, today, settings.exchangeRatePolicy)
   const usdToTzs = applicableFx?.rate.usdToTzs
   const usdToAed = applicableFx?.rate.usdToAed
@@ -178,13 +187,14 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
     if (index === 2) {
       if (items.length === 0) return 'Add at least one cargo item.'
       if (items.some(item => !item.description.trim() || Number(item.quantity) <= 0)) return 'Every cargo item needs a description and quantity greater than zero.'
+      if (perItemItems.some(item => !(Number(item.unitPriceUsd) > 0))) return 'Enter a price per piece (USD) greater than zero for every item charged per piece.'
     }
-    if (index === 3 && (!measurement || Number(measurement) <= 0)) {
+    if (index === 3 && !allPerItem && (!measurement || Number(measurement) <= 0)) {
       return shippingMethod === 'Air Cargo' ? 'Total Weight must be greater than zero.' : 'Total CBM must be greater than zero.'
     }
     if (index === 4) {
       if (!configuredRate) return `${shippingMethod} rate has not been configured. Please contact an administrator.`
-      if (overrideEnabled && (!canOverride || Number(overrideRate) <= 0 || !overrideReason.trim())) return 'An authorized override requires a positive rate and a reason.'
+      if (rateOverridden && (!canOverride || Number(overrideRate) <= 0 || !overrideReason.trim())) return 'An authorized override requires a positive rate and a reason.'
     }
     if (index === 5 && invoiceCurrency !== 'USD' && !invoiceAmount) {
       return `An exchange rate for ${invoiceCurrency} is not available. Please update Exchange Rates before generating this invoice.`
@@ -262,11 +272,13 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
         destination: settings.defaultDestinationCountry,
         destinationCity,
         description: items.map(item => item.description.trim()).join(', '),
-        items,
-        weightKg: shippingMethod === 'Air Cargo' ? Number(weightKg) : 0,
-        volumeCbm: shippingMethod === 'Sea Cargo' ? Number(totalCbm) : 0,
+        items: items.map(item => item.chargeBasis === 'PER_ITEM'
+          ? { ...item, unitPriceUsd: Number(item.unitPriceUsd) }
+          : { ...item, chargeBasis: 'MEASUREMENT' as const, unitPriceUsd: undefined }),
+        weightKg: shippingMethod === 'Air Cargo' ? Number(measurement) : 0,
+        volumeCbm: shippingMethod === 'Sea Cargo' ? Number(measurement) : 0,
         pcs: Math.round(totalQuantity),
-        shippingRate: `USD ${appliedRate} / ${pricingUnit}`,
+        shippingRate: allPerItem ? 'Per piece' : hasPerItem ? `USD ${appliedRate} / ${pricingUnit} + per piece` : `USD ${appliedRate} / ${pricingUnit}`,
         baseRate: Number(invoiceAmount),
         otherCharges: 0,
         discount: 0,
@@ -279,12 +291,13 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
         pricingUnit,
         standardRateUsd: configuredRate.rate,
         appliedRateUsd: Number(appliedRate),
-        rateOverridden: overrideEnabled,
-        overrideReason: overrideEnabled ? overrideReason.trim() : undefined,
-        overriddenBy: overrideEnabled ? currentUser.id : undefined,
-        overrideTimestamp: overrideEnabled ? new Date().toISOString() : undefined,
+        rateOverridden,
+        overrideReason: rateOverridden ? overrideReason.trim() : undefined,
+        overriddenBy: rateOverridden ? currentUser.id : undefined,
+        overrideTimestamp: rateOverridden ? new Date().toISOString() : undefined,
         baseCurrency: 'USD',
         baseAmountUsd: Number(baseAmountUsd),
+        perItemAmountUsd: Number(perItemUsd),
         usdToTzsRateUsed: usdToTzs,
         usdToAedRateUsed: usdToAed,
         selectedExchangeRate: selectedRate,
@@ -323,8 +336,9 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
           <SummaryRow label="Customer" value={createdShipment.customerNameSnapshot || '—'} />
           <SummaryRow label="Shipping" value={createdShipment.shipmentType} />
           <SummaryRow label="Cargo" value={`${createdShipment.items.length} item types / ${totalQuantity} units`} />
-          <SummaryRow label={createdShipment.pricingUnit === 'KG' ? 'Weight' : 'Volume'} value={`${measurement} ${createdShipment.pricingUnit}`} />
-          <SummaryRow label="Shipping Rate" value={`USD ${createdShipment.appliedRateUsd} / ${createdShipment.pricingUnit}`} />
+          {!allPerItem && <SummaryRow label={createdShipment.pricingUnit === 'KG' ? 'Weight' : 'Volume'} value={`${measurement} ${createdShipment.pricingUnit}`} />}
+          {!allPerItem && <SummaryRow label="Shipping Rate" value={`USD ${createdShipment.appliedRateUsd} / ${createdShipment.pricingUnit}`} />}
+          {hasPerItem && <SummaryRow label="Charged per piece" value={`USD ${perItemUsd}`} />}
           <SummaryRow label="Invoice" value={formatAmount(createdShipment.invoiceAmount || 0, createdShipment.invoiceCurrency || 'USD')} />
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             <button onClick={() => onNavigate('shipment-detail', createdShipment.id)} className="primary-button min-h-11">View Shipment / Invoice</button>
@@ -402,7 +416,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
                   <button key={method} onClick={() => { setShippingMethod(method); setOverrideEnabled(false) }} className={`text-left rounded-2xl border-2 p-6 ${shippingMethod === method ? 'border-navy-500 bg-navy-50' : 'border-slate-200 hover:border-slate-300'}`}>
                     <span className="text-3xl">{method === 'Air Cargo' ? '✈' : '▰'}</span>
                     <strong className="block text-lg mt-3">{method.toUpperCase()}</strong>
-                    <span className="text-sm text-slate-500">Charged by {method === 'Air Cargo' ? 'KG' : 'CBM'}</span>
+                    <span className="text-sm text-slate-500">Charged by {method === 'Air Cargo' ? 'KG' : 'CBM'}. Items such as phones can be charged per piece.</span>
                   </button>
                 ))}
               </div>
@@ -416,21 +430,30 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
                 {items.map((item, index) => (
                   <div key={item.itemNumber} className="grid grid-cols-2 items-end gap-3 rounded-xl border border-slate-200 p-3 md:grid-cols-12">
                     <span className="col-span-2 text-xs font-bold text-slate-400 md:col-span-1">ITEM {index + 1}</span>
-                    <Field className="col-span-2 md:col-span-6" label="Description *"><input value={item.description} onChange={event => updateItem(index, { description: event.target.value })} className="form-input" /></Field>
+                    <Field className="col-span-2 md:col-span-4" label="Description *"><input value={item.description} onChange={event => updateItem(index, { description: event.target.value })} className="form-input" /></Field>
                     <Field className="col-span-1 md:col-span-2" label="Quantity *"><input inputMode="decimal" type="number" min="0.001" step="0.001" value={item.quantity} onChange={event => updateItem(index, { quantity: Number(event.target.value) })} className="form-input" /></Field>
                     <Field className="col-span-1 md:col-span-2" label="Unit"><select value={item.unit} onChange={event => updateItem(index, { unit: event.target.value as ShipmentItemUnit })} className="form-input">{ITEM_UNITS.map(unit => <option key={unit}>{unit}</option>)}</select></Field>
+                    <Field className="col-span-2 md:col-span-2" label="Charged"><select aria-label={`How item ${index + 1} is charged`} value={item.chargeBasis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT'} onChange={event => updateItem(index, event.target.value === 'PER_ITEM' ? { chargeBasis: 'PER_ITEM', unitPriceUsd: item.unitPriceUsd } : { chargeBasis: 'MEASUREMENT', unitPriceUsd: undefined })} className="form-input"><option value="MEASUREMENT">By {pricingUnit}</option><option value="PER_ITEM">Per piece</option></select></Field>
                     <button disabled={items.length === 1} onClick={() => deleteItem(index)} className="col-span-2 min-h-11 rounded-lg border border-red-100 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:text-slate-300 md:col-span-1" aria-label={`Remove item ${index + 1}`}>Remove</button>
+                    {item.chargeBasis === 'PER_ITEM' && (
+                      <div className="col-span-2 grid grid-cols-2 items-end gap-3 rounded-lg bg-navy-50 p-3 md:col-span-12 md:grid-cols-12">
+                        <Field className="col-span-1 md:col-span-3" label="Price per piece (USD) *"><input inputMode="decimal" type="number" min="0.01" step="0.01" value={item.unitPriceUsd ?? ''} onChange={event => updateItem(index, { unitPriceUsd: event.target.value === '' ? undefined : Number(event.target.value) })} className="form-input" placeholder="25" /></Field>
+                        <div className="col-span-1 pb-3 text-sm text-navy-800 md:col-span-9">{item.quantity || 0} × USD {item.unitPriceUsd || 0} = <strong>USD {itemLineAmountUsd(item)}</strong></div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
               <button onClick={addItem} className="secondary-button mt-4">+ Add Another Item</button>
-              <div className="mt-5 bg-slate-50 rounded-xl p-4 text-sm"><strong>Item Types:</strong> {items.length}<span className="mx-3 text-slate-300">|</span><strong>Total Quantity:</strong> {totalQuantity}</div>
+              <div className="mt-5 bg-slate-50 rounded-xl p-4 text-sm"><strong>Item Types:</strong> {items.length}<span className="mx-3 text-slate-300">|</span><strong>Total Quantity:</strong> {totalQuantity}{hasPerItem && <><span className="mx-3 text-slate-300">|</span><strong>Charged per piece:</strong> USD {perItemUsd}</>}</div>
             </Step>
           )}
 
           {step === 3 && (
-            <Step title={shippingMethod === 'Air Cargo' ? 'Total Weight' : 'Total CBM'} hint={`Pricing unit: ${pricingUnit}`}>
-              {shippingMethod === 'Air Cargo' ? (
+            <Step title={shippingMethod === 'Air Cargo' ? 'Total Weight' : 'Total CBM'} hint={hasPerItem ? `Enter only the ${pricingUnit === 'KG' ? 'weight' : 'volume'} of cargo charged by ${pricingUnit}. Items charged per piece are not included.` : `Pricing unit: ${pricingUnit}`}>
+              {allPerItem ? (
+                <div className="rounded-xl border border-navy-100 bg-navy-50 p-4 text-sm text-navy-800">Every item is charged per piece, so there is no {pricingUnit} charge for this shipment.</div>
+              ) : shippingMethod === 'Air Cargo' ? (
                 <Field label="Total Weight (KG) *"><input type="number" min="0.0001" step="0.0001" value={weightKg} onChange={event => setWeightKg(event.target.value)} className="form-input text-lg" placeholder="20.75" /></Field>
               ) : (
                 <>
@@ -458,12 +481,19 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
               ) : (
                 <>
                   <div className="grid md:grid-cols-3 gap-4">
-                    <Metric label={shippingMethod === 'Air Cargo' ? 'Weight' : 'Volume'} value={`${measurement || '0'} ${pricingUnit}`} />
+                    <Metric label={shippingMethod === 'Air Cargo' ? 'Weight' : 'Volume'} value={allPerItem ? 'Not charged' : `${measurement || '0'} ${pricingUnit}`} />
                     <Metric label={`Company Rate / ${pricingUnit}`} value={`USD ${configuredRate.rate}`} />
                     <Metric label="Base Shipping Price" value={`USD ${baseAmountUsd}`} highlight />
                   </div>
-                  <div className="mt-5 text-center text-lg font-semibold">{measurement || '0'} × USD {appliedRate || '0'} / {pricingUnit} = USD {baseAmountUsd}</div>
-                  {canOverride && (
+                  {!allPerItem && <div className="mt-5 text-center text-lg font-semibold">{measurement || '0'} × USD {appliedRate || '0'} / {pricingUnit} = USD {freightUsd}</div>}
+                  {hasPerItem && (
+                    <div className="mt-4 rounded-xl border border-slate-200 p-4 text-sm" data-testid="per-item-breakdown">
+                      <div className="mb-2 text-xs font-bold uppercase tracking-wide text-navy-600">Charged per piece</div>
+                      {perItemItems.map(item => <SummaryRow key={item.itemNumber} label={`${item.description || `Item ${item.itemNumber}`}: ${item.quantity} × USD ${item.unitPriceUsd}`} value={`USD ${itemLineAmountUsd(item)}`} />)}
+                      <SummaryRow label="Total" value={`USD ${baseAmountUsd}`} />
+                    </div>
+                  )}
+                  {canOverride && !allPerItem && (
                     <div className="mt-6 pt-5 border-t">
                       <label className="flex gap-2 items-center text-sm font-semibold"><input type="checkbox" checked={overrideEnabled} onChange={event => setOverrideEnabled(event.target.checked)} /> Override Rate</label>
                       {overrideEnabled && <div className="grid md:grid-cols-2 gap-3 mt-3"><Field label={`New Rate (USD / ${pricingUnit}) *`}><input type="number" value={overrideRate} onChange={event => setOverrideRate(event.target.value)} className="form-input" /></Field><Field label="Override Reason *"><input value={overrideReason} onChange={event => setOverrideReason(event.target.value)} className="form-input" /></Field></div>}
@@ -494,9 +524,9 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
             <Step title="Review Shipment" hint="Confirm the customer, cargo, price and invoice before creating.">
               <div className="grid md:grid-cols-2 gap-4">
                 <ReviewCard title="Customer"><SummaryRow label="Name" value={selectedCustomer?.name || newCustomer.name} /><SummaryRow label="Phone" value={selectedCustomer?.phone || newCustomer.phone || '—'} /><SummaryRow label="Email" value={selectedCustomer?.email || newCustomer.email || '—'} /></ReviewCard>
-                <ReviewCard title="Shipping"><SummaryRow label="Method" value={shippingMethod} /><SummaryRow label="Destination" value={`${destinationCity}, Tanzania`} /><SummaryRow label={pricingUnit} value={`${measurement} ${pricingUnit}`} /></ReviewCard>
-                <ReviewCard title="Cargo Items">{items.map(item => <SummaryRow key={item.itemNumber} label={`${item.itemNumber}. ${item.description}`} value={`${item.quantity} ${item.unit}`} />)}</ReviewCard>
-                <ReviewCard title="Pricing & Invoice"><SummaryRow label="Applied Rate" value={`USD ${appliedRate} / ${pricingUnit}`} /><SummaryRow label="Base Value" value={`USD ${baseAmountUsd}`} /><SummaryRow label="Invoice Currency" value={invoiceCurrency} /><SummaryRow label="Invoice Total" value={invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : '—'} /><SummaryRow label="FX Rate Date" value={applicableFx?.rate.rateDate || 'Not required for USD'} /></ReviewCard>
+                <ReviewCard title="Shipping"><SummaryRow label="Method" value={shippingMethod} /><SummaryRow label="Destination" value={`${destinationCity}, Tanzania`} />{!allPerItem && <SummaryRow label={pricingUnit} value={`${measurement} ${pricingUnit}`} />}</ReviewCard>
+                <ReviewCard title="Cargo Items">{items.map(item => <SummaryRow key={item.itemNumber} label={`${item.itemNumber}. ${item.description}`} value={item.chargeBasis === 'PER_ITEM' ? `${item.quantity} ${item.unit} × USD ${item.unitPriceUsd} = USD ${itemLineAmountUsd(item)}` : `${item.quantity} ${item.unit}`} />)}</ReviewCard>
+                <ReviewCard title="Pricing & Invoice">{!allPerItem && <SummaryRow label="Applied Rate" value={`USD ${appliedRate} / ${pricingUnit}`} />}{hasPerItem && <SummaryRow label="Charged per piece" value={`USD ${perItemUsd}`} />}<SummaryRow label="Base Value" value={`USD ${baseAmountUsd}`} /><SummaryRow label="Invoice Currency" value={invoiceCurrency} /><SummaryRow label="Invoice Total" value={invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : '—'} /><SummaryRow label="FX Rate Date" value={applicableFx?.rate.rateDate || 'Not required for USD'} /></ReviewCard>
               </div>
               <Field label="Internal Notes"><textarea value={notes} onChange={event => setNotes(event.target.value)} rows={3} className="form-input resize-none" /></Field>
             </Step>

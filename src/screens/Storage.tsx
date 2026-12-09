@@ -8,14 +8,22 @@ import Modal from '../components/Modal'
 import { StatusBadge } from '../components/StatusBadge'
 import { formatPackingQuantity } from '../lib/packing'
 import { inventoryPackingStatus, inventoryPackingStatusLabel } from '../lib/inventory'
-import type { InventoryFilters, InventoryItemDetail, InventoryPackingStatus, InventoryRow } from '../types'
+import type { InventoryFilters, InventoryItemDetail, InventoryLocation, InventoryLocationSummary, InventoryPackingStatus, InventoryRow } from '../types'
+
+// Where cargo is right now: not yet dispatched (Dubai warehouse), dispatched
+// but not arrived (in transit), or arrived and not yet collected (Dar es Salaam).
+const LOCATIONS: { value: InventoryLocation; label: string; hint: string }[] = [
+  { value: 'DUBAI', label: 'Dubai', hint: 'in the Dubai warehouse' },
+  { value: 'IN_TRANSIT', label: 'In transit', hint: 'dispatched, not yet arrived' },
+  { value: 'DAR', label: 'Dar es Salaam', hint: 'arrived, not yet collected' },
+]
 
 interface Props { onNavigate: (screen: Screen, id?: string) => void }
 
 const PAGE_SIZE = 50
 
 export default function Storage({ onNavigate }: Props) {
-  const { customers, searchInventory, getInventoryItemDetail, recordItemReturn } = useAppStore()
+  const { customers, searchInventory, getInventoryItemDetail, getInventoryLocationSummary, recordItemReturn } = useAppStore()
   const currentUser = useAuthStore(s => s.currentUser)
   const canManageReturns = canAccess(currentUser?.role, 'inventory')
 
@@ -24,6 +32,8 @@ export default function Storage({ onNavigate }: Props) {
   const [trackingNumber, setTrackingNumber] = useState('')
   const [packingStatus, setPackingStatus] = useState<InventoryPackingStatus | ''>('')
   const [returnedOnly, setReturnedOnly] = useState(false)
+  const [location, setLocation] = useState<InventoryLocation | ''>('')
+  const [summary, setSummary] = useState<InventoryLocationSummary[]>([])
   const [page, setPage] = useState(0)
 
   const [rows, setRows] = useState<InventoryRow[]>([])
@@ -46,10 +56,19 @@ export default function Storage({ onNavigate }: Props) {
     trackingNumber: trackingNumber.trim() || undefined,
     packingStatus: packingStatus || undefined,
     returnedOnly: returnedOnly || undefined,
-  }), [search, customerId, trackingNumber, packingStatus, returnedOnly])
+    location: location || undefined,
+  }), [search, customerId, trackingNumber, packingStatus, returnedOnly, location])
 
   // Reset to page 0 whenever a filter changes.
-  useEffect(() => { setPage(0) }, [search, customerId, trackingNumber, packingStatus, returnedOnly])
+  useEffect(() => { setPage(0) }, [search, customerId, trackingNumber, packingStatus, returnedOnly, location])
+
+  useEffect(() => {
+    let cancelled = false
+    getInventoryLocationSummary()
+      .then(result => { if (!cancelled) setSummary(result) })
+      .catch(error => console.warn('[storage] location summary unavailable:', error))
+    return () => { cancelled = true }
+  }, [reloadToken, getInventoryLocationSummary])
 
   useEffect(() => {
     let cancelled = false
@@ -129,6 +148,24 @@ export default function Storage({ onNavigate }: Props) {
         description={loading ? 'Loading inventory…' : `${totalCount} item${totalCount === 1 ? '' : 's'} in the warehouse ledger`}
       />
 
+      {/* Where the cargo is */}
+      <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Filter by location">
+        <LocationCard active={location === ''} label="All locations" detail="Every item in the ledger" onClick={() => setLocation('')} />
+        {LOCATIONS.map(entry => {
+          const totals = summary.find(row => row.location === entry.value)
+          return (
+            <LocationCard
+              key={entry.value}
+              active={location === entry.value}
+              label={entry.label}
+              value={totals ? `${totals.shipmentCount} shipment${totals.shipmentCount === 1 ? '' : 's'}` : undefined}
+              detail={totals ? `${formatPackingQuantity(totals.quantity)} units · ${entry.hint}` : `${entry.hint[0].toUpperCase()}${entry.hint.slice(1)}`}
+              onClick={() => setLocation(entry.value)}
+            />
+          )
+        })}
+      </div>
+
       {/* Filters */}
       <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative min-w-0 lg:col-span-2">
@@ -165,7 +202,7 @@ export default function Storage({ onNavigate }: Props) {
                 <th className="text-right px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wide">Packed</th>
                 <th className="text-right px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wide">Remaining</th>
                 <th className="text-right px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wide">Returned</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wide">In Storage</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wide">Location</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wide">Status</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wide">Last Updated</th>
                 <th className="px-4 py-3 w-20" />
@@ -194,7 +231,7 @@ export default function Storage({ onNavigate }: Props) {
                     <td className="px-4 py-3.5 text-right text-slate-600">{formatPackingQuantity(row.packedQuantity)}</td>
                     <td className="px-4 py-3.5 text-right text-slate-600">{formatPackingQuantity(remaining)}</td>
                     <td className="px-4 py-3.5 text-right text-slate-600">{row.returnedQuantity > 0 ? formatPackingQuantity(row.returnedQuantity) : '—'}</td>
-                    <td className="px-4 py-3.5 text-right font-semibold text-slate-800">{formatPackingQuantity(row.storageQuantity)}</td>
+                    <td className="px-4 py-3.5"><LocationChips row={row} /></td>
                     <td className="px-4 py-3.5"><PackingStatusBadge status={status} /></td>
                     <td className="px-4 py-3.5 text-xs text-slate-400">{row.lastUpdated ? new Date(row.lastUpdated).toLocaleDateString() : '—'}</td>
                     <td className="px-4 py-3.5">
@@ -221,9 +258,9 @@ export default function Storage({ onNavigate }: Props) {
                   </div>
                   <PackingStatusBadge status={status} />
                 </div>
-                <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+                <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500">
                   <span>{row.customerName}</span>
-                  <span className="font-semibold text-slate-800">{formatPackingQuantity(row.storageQuantity)} {row.unit} in storage</span>
+                  <LocationChips row={row} />
                 </div>
               </article>
             )
@@ -297,7 +334,11 @@ export default function Storage({ onNavigate }: Props) {
                 <button
                   onClick={() => {
                     setDetailItemId(null)
+                    const listed = rows.find(row => row.shipmentItemId === detail.shipmentItemId)
                     openReturnModal({
+                      dubaiQuantity: listed?.dubaiQuantity ?? detail.storageQuantity,
+                      inTransitQuantity: listed?.inTransitQuantity ?? 0,
+                      darQuantity: listed?.darQuantity ?? 0,
                       shipmentItemId: detail.shipmentItemId, itemCode: detail.itemCode, description: detail.description,
                       unit: detail.unit, totalQuantity: detail.totalQuantity, packedQuantity: detail.packedQuantity,
                       dispatchedQuantity: detail.dispatchedQuantity, returnedQuantity: detail.returnedQuantity,
@@ -341,6 +382,34 @@ export default function Storage({ onNavigate }: Props) {
         )}
       </Modal>
     </div>
+  )
+}
+
+function LocationCard({ active, label, value, detail, onClick }: { active: boolean; label: string; value?: string; detail: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active} className={`min-h-11 rounded-xl border p-3 text-left transition-colors ${active ? 'border-navy-500 bg-navy-50' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+      <span className="block text-sm font-bold text-slate-800">{label}</span>
+      {value && <span className="block text-lg font-bold text-navy-800">{value}</span>}
+      <span className="block text-xs text-slate-500">{detail}</span>
+    </button>
+  )
+}
+
+function LocationChips({ row }: { row: InventoryRow }) {
+  const entries = [
+    { label: 'Dubai', quantity: row.dubaiQuantity, style: 'bg-amber-50 text-amber-800 ring-amber-200' },
+    { label: 'In transit', quantity: row.inTransitQuantity, style: 'bg-sky-50 text-sky-800 ring-sky-200' },
+    { label: 'Dar', quantity: row.darQuantity, style: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
+  ].filter(entry => entry.quantity > 0)
+  if (entries.length === 0) return <span className="text-xs text-slate-400">Collected / returned</span>
+  return (
+    <span className="flex flex-wrap justify-end gap-1 md:justify-start">
+      {entries.map(entry => (
+        <span key={entry.label} className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${entry.style}`}>
+          {entry.label} {formatPackingQuantity(entry.quantity)} {row.unit}
+        </span>
+      ))}
+    </span>
   )
 }
 

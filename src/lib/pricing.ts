@@ -91,3 +91,33 @@ export function calculateCbm(
 export function asDatabaseDecimal(value: DecimalInput, scale: number): string {
   return asDecimal(scaled(value, scale), scale)
 }
+
+export interface PricedItem {
+  quantity: DecimalInput
+  chargeBasis?: 'MEASUREMENT' | 'PER_ITEM'
+  unitPriceUsd?: DecimalInput
+}
+
+function addDecimals(values: string[], scale = 2): string {
+  return asDecimal(values.reduce((sum, value) => sum + scaled(value, scale), 0n), scale)
+}
+
+/** quantity x price per piece, rounded to cents like the database does. */
+export function itemLineAmountUsd(item: PricedItem): string {
+  if (item.chargeBasis !== 'PER_ITEM') return '0.00'
+  const price = Number(item.unitPriceUsd)
+  const quantity = Number(item.quantity)
+  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(quantity) || quantity <= 0) return '0.00'
+  return multiplyDecimal(item.quantity, item.unitPriceUsd as DecimalInput, 2, 6)
+}
+
+/** Sum of every item charged per piece (e.g. phones). */
+export function perItemAmountUsd(items: PricedItem[]): string {
+  return addDecimals(items.map(itemLineAmountUsd))
+}
+
+/** Weight/CBM x rate, plus the items charged per piece. */
+export function shipmentBaseAmountUsd(measurement: DecimalInput, rateUsd: DecimalInput, items: PricedItem[]): string {
+  const freight = Number(measurement) > 0 && Number(rateUsd) > 0 ? calculateBaseAmount(measurement, rateUsd) : '0.00'
+  return addDecimals([freight, perItemAmountUsd(items)])
+}
