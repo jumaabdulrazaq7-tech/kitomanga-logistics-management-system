@@ -95,7 +95,49 @@ export function asDatabaseDecimal(value: DecimalInput, scale: number): string {
 export interface PricedItem {
   quantity: DecimalInput
   chargeBasis?: 'MEASUREMENT' | 'PER_ITEM'
+  /** Price per piece as entered, in priceCurrency. */
+  unitPrice?: DecimalInput
+  priceCurrency?: Currency
+  /** unitPrice converted to USD (6 decimals). */
   unitPriceUsd?: DecimalInput
+}
+
+export interface UsdRates { usdToTzs?: DecimalInput; usdToAed?: DecimalInput }
+
+/** round(price / rate, 6), like public.item_price_to_usd(). Undefined when the rate is missing. */
+export function priceToUsd(price: DecimalInput, currency: Currency, rates: UsdRates): string | undefined {
+  const rate = currency === 'USD' ? 1 : currency === 'TZS' ? rates.usdToTzs : rates.usdToAed
+  if (rate === undefined || rate === '' || !(Number(rate) > 0) || !(Number(price) > 0)) return undefined
+  const numerator = scaled(price, 6) * 10n ** 12n
+  const denominator = scaled(rate, 6)
+  const quotient = numerator / denominator
+  const rounded = quotient + ((numerator % denominator) * 2n >= denominator ? 1n : 0n)
+  return asDecimal(rescale(rounded, 12, 6), 6)
+}
+
+/** Fills unitPriceUsd from unitPrice/priceCurrency for items charged per piece. */
+export function withUsdPrices<T extends PricedItem>(items: T[], rates: UsdRates): Array<T & { unitPriceUsd?: DecimalInput }> {
+  return items.map(item => item.chargeBasis === 'PER_ITEM'
+    ? { ...item, unitPriceUsd: priceToUsd(item.unitPrice ?? item.unitPriceUsd ?? 0, item.priceCurrency ?? 'USD', rates) }
+    : item)
+}
+
+/** A per-piece line in the invoice currency, like public.item_line_in_currency():
+ *  exact when the price is in that currency, otherwise its USD line at the invoice rate. */
+export function itemLineInCurrency(item: PricedItem, currency: Currency, fx: DecimalInput): string {
+  if (item.chargeBasis !== 'PER_ITEM') return currency === 'TZS' ? '0' : '0.00'
+  const scale = currency === 'TZS' ? 0 : 2
+  if ((item.priceCurrency ?? 'USD') === currency && Number(item.unitPrice ?? item.unitPriceUsd) > 0) {
+    return multiplyDecimal(item.quantity, (item.unitPrice ?? item.unitPriceUsd) as DecimalInput, scale, 6)
+  }
+  return multiplyDecimal(itemLineAmountUsd(item), fx, scale, 6)
+}
+
+/** Invoice amount: weight/CBM charge converted, plus each per-piece line in the invoice currency. */
+export function invoiceAmountWithItems(weightUsd: DecimalInput, items: PricedItem[], currency: Currency, fx: DecimalInput): string {
+  const scale = currency === 'TZS' ? 0 : 2
+  const parts = [multiplyDecimal(weightUsd, fx, scale, 6), ...items.map(item => itemLineInCurrency(item, currency, fx))]
+  return asDecimal(parts.reduce((sum, value) => sum + scaled(value, scale), 0n), scale)
 }
 
 function addDecimals(values: string[], scale = 2): string {

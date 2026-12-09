@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
 import { findApplicableExchangeRate } from '../lib/exchangeRateService'
-import { calculateBaseAmount, calculateCbm, invoiceAmountFor, itemLineAmountUsd, perItemAmountUsd, shipmentBaseAmountUsd } from '../lib/pricing'
+import { calculateBaseAmount, calculateCbm, invoiceAmountWithItems, itemLineInCurrency, perItemAmountUsd, shipmentBaseAmountUsd, withUsdPrices, multiplyDecimal } from '../lib/pricing'
 import { useAppStore } from '../store/useAppStore'
 import { canAccess, useAuthStore } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
@@ -155,30 +155,31 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const configuredRate = getShippingRate(shippingMethod, today)
   const canOverride = canAccess(currentUser?.role, 'shipment.rate_override')
   const pricingUnit = shippingMethod === 'Air Cargo' ? 'KG' : 'CBM'
-  // Items charged per piece (e.g. phones) are priced quantity x price per piece;
-  // the weight/CBM rate covers the rest. When every item is per piece there is
-  // no weight/CBM charge at all.
-  const perItemItems = items.filter(item => item.chargeBasis === 'PER_ITEM')
+  // Items charged per piece (e.g. phones) are priced quantity x price per piece,
+  // in USD, AED or TZS; the weight/CBM rate covers the rest. When every item is
+  // per piece there is no weight/CBM charge at all.
+  const applicableFx = findApplicableExchangeRate(exchangeRates, today, settings.exchangeRatePolicy)
+  const usdToTzs = applicableFx?.rate.usdToTzs
+  const usdToAed = applicableFx?.rate.usdToAed
+  const pricedItems = withUsdPrices(items, { usdToTzs, usdToAed })
+  const perItemItems = pricedItems.filter(item => item.chargeBasis === 'PER_ITEM')
   const hasPerItem = perItemItems.length > 0
   const allPerItem = items.length > 0 && perItemItems.length === items.length
+  const missingItemRate = perItemItems.find(item => Number(item.unitPrice) > 0 && item.unitPriceUsd === undefined)
   const measurement = allPerItem ? '0' : shippingMethod === 'Air Cargo' ? weightKg : totalCbm
   const rateOverridden = overrideEnabled && !allPerItem
   const appliedRate = rateOverridden ? overrideRate : configuredRate ? String(configuredRate.rate) : ''
   const freightUsd = Number(measurement) > 0 && Number(appliedRate) > 0 ? calculateBaseAmount(measurement, appliedRate) : '0.00'
-  const perItemUsd = perItemAmountUsd(items)
-  const baseAmountUsd = shipmentBaseAmountUsd(measurement, appliedRate || 0, items)
-  const applicableFx = findApplicableExchangeRate(exchangeRates, today, settings.exchangeRatePolicy)
-  const usdToTzs = applicableFx?.rate.usdToTzs
-  const usdToAed = applicableFx?.rate.usdToAed
-  const tzsAmount = usdToTzs ? invoiceAmountFor(baseAmountUsd, 'TZS', String(usdToTzs)) : undefined
-  const aedAmount = usdToAed ? invoiceAmountFor(baseAmountUsd, 'AED', undefined, String(usdToAed)) : undefined
-  const invoiceAmount = (() => {
-    try {
-      return invoiceAmountFor(baseAmountUsd, invoiceCurrency, usdToTzs && String(usdToTzs), usdToAed && String(usdToAed))
-    } catch {
-      return undefined
-    }
-  })()
+  const perItemUsd = perItemAmountUsd(pricedItems)
+  const baseAmountUsd = shipmentBaseAmountUsd(measurement, appliedRate || 0, pricedItems)
+  const amountIn = (currency: Currency): string | undefined => {
+    const fx = currency === 'USD' ? 1 : currency === 'TZS' ? usdToTzs : usdToAed
+    if (!fx || missingItemRate) return undefined
+    return invoiceAmountWithItems(freightUsd, pricedItems, currency, String(fx))
+  }
+  const tzsAmount = amountIn('TZS')
+  const aedAmount = amountIn('AED')
+  const invoiceAmount = amountIn(invoiceCurrency)
   const totalQuantity = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)
 
   function validateStep(index: number): string | null {
@@ -187,7 +188,8 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
     if (index === 2) {
       if (items.length === 0) return 'Add at least one cargo item.'
       if (items.some(item => !item.description.trim() || Number(item.quantity) <= 0)) return 'Every cargo item needs a description and quantity greater than zero.'
-      if (perItemItems.some(item => !(Number(item.unitPriceUsd) > 0))) return 'Enter a price per piece (USD) greater than zero for every item charged per piece.'
+      if (perItemItems.some(item => !(Number(item.unitPrice) > 0))) return 'Enter a price per piece greater than zero for every item charged per piece.'
+      if (missingItemRate) return `An exchange rate for ${missingItemRate.priceCurrency} is not available. Update Exchange Rates or enter the price in USD.`
     }
     if (index === 3 && !allPerItem && (!measurement || Number(measurement) <= 0)) {
       return shippingMethod === 'Air Cargo' ? 'Total Weight must be greater than zero.' : 'Total CBM must be greater than zero.'
@@ -272,9 +274,9 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
         destination: settings.defaultDestinationCountry,
         destinationCity,
         description: items.map(item => item.description.trim()).join(', '),
-        items: items.map(item => item.chargeBasis === 'PER_ITEM'
-          ? { ...item, unitPriceUsd: Number(item.unitPriceUsd) }
-          : { ...item, chargeBasis: 'MEASUREMENT' as const, unitPriceUsd: undefined }),
+        items: pricedItems.map(item => item.chargeBasis === 'PER_ITEM'
+          ? { ...item, unitPrice: Number(item.unitPrice), priceCurrency: item.priceCurrency ?? 'USD', unitPriceUsd: Number(item.unitPriceUsd) }
+          : { ...item, chargeBasis: 'MEASUREMENT' as const, unitPrice: undefined, priceCurrency: undefined, unitPriceUsd: undefined }),
         weightKg: shippingMethod === 'Air Cargo' ? Number(measurement) : 0,
         volumeCbm: shippingMethod === 'Sea Cargo' ? Number(measurement) : 0,
         pcs: Math.round(totalQuantity),
@@ -338,7 +340,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
           <SummaryRow label="Cargo" value={`${createdShipment.items.length} item types / ${totalQuantity} units`} />
           {!allPerItem && <SummaryRow label={createdShipment.pricingUnit === 'KG' ? 'Weight' : 'Volume'} value={`${measurement} ${createdShipment.pricingUnit}`} />}
           {!allPerItem && <SummaryRow label="Shipping Rate" value={`USD ${createdShipment.appliedRateUsd} / ${createdShipment.pricingUnit}`} />}
-          {hasPerItem && <SummaryRow label="Charged per piece" value={`USD ${perItemUsd}`} />}
+          {hasPerItem && <SummaryRow label="Charged per piece" value={perItemSummary(perItemItems)} />}
           <SummaryRow label="Invoice" value={formatAmount(createdShipment.invoiceAmount || 0, createdShipment.invoiceCurrency || 'USD')} />
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             <button onClick={() => onNavigate('shipment-detail', createdShipment.id)} className="primary-button min-h-11">View Shipment / Invoice</button>
@@ -433,19 +435,20 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
                     <Field className="col-span-2 md:col-span-4" label="Description *"><input value={item.description} onChange={event => updateItem(index, { description: event.target.value })} className="form-input" /></Field>
                     <Field className="col-span-1 md:col-span-2" label="Quantity *"><input inputMode="decimal" type="number" min="0.001" step="0.001" value={item.quantity} onChange={event => updateItem(index, { quantity: Number(event.target.value) })} className="form-input" /></Field>
                     <Field className="col-span-1 md:col-span-2" label="Unit"><select value={item.unit} onChange={event => updateItem(index, { unit: event.target.value as ShipmentItemUnit })} className="form-input">{ITEM_UNITS.map(unit => <option key={unit}>{unit}</option>)}</select></Field>
-                    <Field className="col-span-2 md:col-span-2" label="Charged"><select aria-label={`How item ${index + 1} is charged`} value={item.chargeBasis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT'} onChange={event => updateItem(index, event.target.value === 'PER_ITEM' ? { chargeBasis: 'PER_ITEM', unitPriceUsd: item.unitPriceUsd } : { chargeBasis: 'MEASUREMENT', unitPriceUsd: undefined })} className="form-input"><option value="MEASUREMENT">By {pricingUnit}</option><option value="PER_ITEM">Per piece</option></select></Field>
+                    <Field className="col-span-2 md:col-span-2" label="Charged"><select aria-label={`How item ${index + 1} is charged`} value={item.chargeBasis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT'} onChange={event => updateItem(index, event.target.value === 'PER_ITEM' ? { chargeBasis: 'PER_ITEM', unitPrice: item.unitPrice, priceCurrency: item.priceCurrency ?? 'USD' } : { chargeBasis: 'MEASUREMENT', unitPrice: undefined, priceCurrency: undefined, unitPriceUsd: undefined })} className="form-input"><option value="MEASUREMENT">By {pricingUnit}</option><option value="PER_ITEM">Per piece</option></select></Field>
                     <button disabled={items.length === 1} onClick={() => deleteItem(index)} className="col-span-2 min-h-11 rounded-lg border border-red-100 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:text-slate-300 md:col-span-1" aria-label={`Remove item ${index + 1}`}>Remove</button>
                     {item.chargeBasis === 'PER_ITEM' && (
                       <div className="col-span-2 grid grid-cols-2 items-end gap-3 rounded-lg bg-navy-50 p-3 md:col-span-12 md:grid-cols-12">
-                        <Field className="col-span-1 md:col-span-3" label="Price per piece (USD) *"><input inputMode="decimal" type="number" min="0.01" step="0.01" value={item.unitPriceUsd ?? ''} onChange={event => updateItem(index, { unitPriceUsd: event.target.value === '' ? undefined : Number(event.target.value) })} className="form-input" placeholder="25" /></Field>
-                        <div className="col-span-1 pb-3 text-sm text-navy-800 md:col-span-9">{item.quantity || 0} × USD {item.unitPriceUsd || 0} = <strong>USD {itemLineAmountUsd(item)}</strong></div>
+                        <Field className="col-span-1 md:col-span-3" label="Price per piece *"><input inputMode="decimal" type="number" min="0.01" step="0.01" value={item.unitPrice ?? ''} onChange={event => updateItem(index, { unitPrice: event.target.value === '' ? undefined : Number(event.target.value) })} className="form-input" placeholder="25" /></Field>
+                        <Field className="col-span-1 md:col-span-2" label="Currency"><select aria-label={`Price currency for item ${index + 1}`} value={item.priceCurrency ?? 'USD'} onChange={event => updateItem(index, { priceCurrency: event.target.value as Currency })} className="form-input">{PRICE_CURRENCIES.map(code => <option key={code} value={code}>{CURRENCY_NAMES[code]}</option>)}</select></Field>
+                        <div className="col-span-2 pb-3 text-sm text-navy-800 md:col-span-7">{perItemLine(pricedItems[index])}</div>
                       </div>
                     )}
                   </div>
                 ))}
               </div>
               <button onClick={addItem} className="secondary-button mt-4">+ Add Another Item</button>
-              <div className="mt-5 bg-slate-50 rounded-xl p-4 text-sm"><strong>Item Types:</strong> {items.length}<span className="mx-3 text-slate-300">|</span><strong>Total Quantity:</strong> {totalQuantity}{hasPerItem && <><span className="mx-3 text-slate-300">|</span><strong>Charged per piece:</strong> USD {perItemUsd}</>}</div>
+              <div className="mt-5 bg-slate-50 rounded-xl p-4 text-sm"><strong>Item Types:</strong> {items.length}<span className="mx-3 text-slate-300">|</span><strong>Total Quantity:</strong> {totalQuantity}{hasPerItem && <><span className="mx-3 text-slate-300">|</span><strong>Charged per piece:</strong> {perItemSummary(perItemItems)}</>}</div>
             </Step>
           )}
 
@@ -489,7 +492,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
                   {hasPerItem && (
                     <div className="mt-4 rounded-xl border border-slate-200 p-4 text-sm" data-testid="per-item-breakdown">
                       <div className="mb-2 text-xs font-bold uppercase tracking-wide text-navy-600">Charged per piece</div>
-                      {perItemItems.map(item => <SummaryRow key={item.itemNumber} label={`${item.description || `Item ${item.itemNumber}`}: ${item.quantity} × USD ${item.unitPriceUsd}`} value={`USD ${itemLineAmountUsd(item)}`} />)}
+                      {perItemItems.map(item => <SummaryRow key={item.itemNumber} label={item.description || `Item ${item.itemNumber}`} value={perItemLine(item)} />)}
                       <SummaryRow label="Total" value={`USD ${baseAmountUsd}`} />
                     </div>
                   )}
@@ -525,8 +528,8 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
               <div className="grid md:grid-cols-2 gap-4">
                 <ReviewCard title="Customer"><SummaryRow label="Name" value={selectedCustomer?.name || newCustomer.name} /><SummaryRow label="Phone" value={selectedCustomer?.phone || newCustomer.phone || '—'} /><SummaryRow label="Email" value={selectedCustomer?.email || newCustomer.email || '—'} /></ReviewCard>
                 <ReviewCard title="Shipping"><SummaryRow label="Method" value={shippingMethod} /><SummaryRow label="Destination" value={`${destinationCity}, Tanzania`} />{!allPerItem && <SummaryRow label={pricingUnit} value={`${measurement} ${pricingUnit}`} />}</ReviewCard>
-                <ReviewCard title="Cargo Items">{items.map(item => <SummaryRow key={item.itemNumber} label={`${item.itemNumber}. ${item.description}`} value={item.chargeBasis === 'PER_ITEM' ? `${item.quantity} ${item.unit} × USD ${item.unitPriceUsd} = USD ${itemLineAmountUsd(item)}` : `${item.quantity} ${item.unit}`} />)}</ReviewCard>
-                <ReviewCard title="Pricing & Invoice">{!allPerItem && <SummaryRow label="Applied Rate" value={`USD ${appliedRate} / ${pricingUnit}`} />}{hasPerItem && <SummaryRow label="Charged per piece" value={`USD ${perItemUsd}`} />}<SummaryRow label="Base Value" value={`USD ${baseAmountUsd}`} /><SummaryRow label="Invoice Currency" value={invoiceCurrency} /><SummaryRow label="Invoice Total" value={invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : '—'} /><SummaryRow label="FX Rate Date" value={applicableFx?.rate.rateDate || 'Not required for USD'} /></ReviewCard>
+                <ReviewCard title="Cargo Items">{items.map(item => <SummaryRow key={item.itemNumber} label={`${item.itemNumber}. ${item.description}`} value={item.chargeBasis === 'PER_ITEM' ? perItemLine(pricedItems[items.indexOf(item)]) : `${item.quantity} ${item.unit}`} />)}</ReviewCard>
+                <ReviewCard title="Pricing & Invoice">{!allPerItem && <SummaryRow label="Applied Rate" value={`USD ${appliedRate} / ${pricingUnit}`} />}{hasPerItem && <SummaryRow label="Charged per piece" value={perItemSummary(perItemItems)} />}<SummaryRow label="Base Value" value={`USD ${baseAmountUsd}`} /><SummaryRow label="Invoice Currency" value={invoiceCurrency} /><SummaryRow label="Invoice Total" value={invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : '—'} /><SummaryRow label="FX Rate Date" value={applicableFx?.rate.rateDate || 'Not required for USD'} /></ReviewCard>
               </div>
               <Field label="Internal Notes"><textarea value={notes} onChange={event => setNotes(event.target.value)} rows={3} className="form-input resize-none" /></Field>
             </Step>
@@ -555,6 +558,29 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
       </div>
     </PageShell>
   )
+}
+
+const PRICE_CURRENCIES: Currency[] = ['USD', 'AED', 'TZS']
+const CURRENCY_NAMES: Record<Currency, string> = { USD: 'USD', AED: 'AED (Dirham)', TZS: 'TZS' }
+
+/** "5 × TZS 50,000 = TZS 250,000 (USD 96.15)" for one item charged per piece. */
+function perItemLine(item: ShipmentItem): string {
+  const currency = item.priceCurrency ?? 'USD'
+  const price = Number(item.unitPrice) || 0
+  const local = Number(itemLineInCurrency(item, currency, 1))
+  const text = `${item.quantity || 0} × ${formatAmount(price, currency)} = ${formatAmount(local, currency)}`
+  if (currency === 'USD') return text
+  return item.unitPriceUsd === undefined ? `${text} (exchange rate needed)` : `${text} (USD ${multiplyDecimal(item.quantity, item.unitPriceUsd, 2)})`
+}
+
+/** Per-piece totals grouped by the currency they were entered in. */
+function perItemSummary(items: ShipmentItem[]): string {
+  const totals = new Map<Currency, number>()
+  for (const item of items) {
+    const currency = item.priceCurrency ?? 'USD'
+    totals.set(currency, (totals.get(currency) ?? 0) + Number(itemLineInCurrency(item, currency, 1)))
+  }
+  return [...totals].map(([currency, amount]) => formatAmount(amount, currency)).join(' + ')
 }
 
 function formatTime(value: string): string {

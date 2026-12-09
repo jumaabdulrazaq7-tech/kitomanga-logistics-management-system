@@ -6,7 +6,8 @@ import path from 'node:path'
 // Supabase platform shims only; all application migrations and RPCs run unchanged.
 const repo = path.resolve(import.meta.dirname, '../../..')
 export async function database() {
-  const db = new PGlite({ extensions: { pgcrypto } })
+  // Return SQL dates as 'YYYY-MM-DD' strings, as PostgREST does.
+  const db = new PGlite({ extensions: { pgcrypto }, parsers: { 1082: value => value } })
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
     create publication supabase_realtime;

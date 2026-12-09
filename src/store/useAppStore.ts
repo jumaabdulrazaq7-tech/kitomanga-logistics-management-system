@@ -62,6 +62,8 @@ function mapShipment(r: any): Shipment {
       qrCreatedAt: item.qr_created_at ?? undefined,
       chargeBasis: item.charge_basis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT',
       unitPriceUsd: item.unit_price_usd == null ? undefined : Number(item.unit_price_usd),
+      unitPrice: item.unit_price == null ? (item.unit_price_usd == null ? undefined : Number(item.unit_price_usd)) : Number(item.unit_price),
+      priceCurrency: item.price_currency ?? 'USD',
       lineAmountUsd: item.line_amount_usd == null ? undefined : Number(item.line_amount_usd),
     })),
     weightKg: Number(r.weight_kg), volumeCbm: Number(r.volume_cbm), pcs: r.pcs,
@@ -514,7 +516,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           unit: item.unit,
           sortOrder: item.sortOrder,
           chargeBasis: item.chargeBasis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT',
-          ...(item.chargeBasis === 'PER_ITEM' ? { unitPriceUsd: item.unitPriceUsd } : {}),
+          ...(item.chargeBasis === 'PER_ITEM' ? { unitPrice: item.unitPrice, priceCurrency: item.priceCurrency ?? 'USD' } : {}),
         })),
         p_finalize_invoice: Boolean(data.invoiceFinalizedAt),
       })

@@ -1,3 +1,4 @@
+import { itemLineInCurrency } from './pricing'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { createElement } from 'react'
@@ -317,7 +318,7 @@ export async function generateInvoicePDF(
       const row = [String(item.itemNumber), item.description, String(item.quantity), item.unit]
       if (!hasPerItem) return row
       return item.chargeBasis === 'PER_ITEM'
-        ? [...row, `USD ${item.unitPriceUsd} / piece`, formatAmount(item.lineAmountUsd ?? 0, 'USD')]
+        ? [...row, `${formatAmount(item.unitPrice ?? item.unitPriceUsd ?? 0, item.priceCurrency ?? 'USD')} / piece`, formatAmount(Number(itemLineInCurrency(item, item.priceCurrency ?? 'USD', 1)), item.priceCurrency ?? 'USD')]
         : [...row, `By ${unitLabel}`, 'In freight']
     })
     : [['1', shipment.description, String(shipment.pcs), 'PCS']]
@@ -985,7 +986,7 @@ export async function printShipmentReceipt(
     body: [
       ...shipment.items
         .filter(item => item.chargeBasis === 'PER_ITEM')
-        .map(item => [`${item.description}: ${item.quantity} × USD ${item.unitPriceUsd} per piece`, formatAmount(item.lineAmountUsd ?? 0, 'USD')]),
+        .map(item => [`${item.description}: ${item.quantity} × ${formatAmount(item.unitPrice ?? item.unitPriceUsd ?? 0, item.priceCurrency ?? 'USD')} per piece`, formatAmount(Number(itemLineInCurrency(item, item.priceCurrency ?? 'USD', 1)), item.priceCurrency ?? 'USD')]),
       ['Base Amount USD', formatAmount(shipment.baseAmountUsd ?? shipment.baseRate, 'USD')],
       ['Invoice Currency', invoiceCurrency],
       ['Base Invoice', formatAmount(financial.baseShipmentCharges, invoiceCurrency)],

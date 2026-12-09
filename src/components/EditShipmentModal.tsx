@@ -5,7 +5,7 @@ import { useAppStore } from '../store/useAppStore'
 import { useRatesStore } from '../store/useRatesStore'
 import { useAccountingStore } from '../store/useAccountingStore'
 import { findApplicableExchangeRate } from '../lib/exchangeRateService'
-import { correctionFromShipment, correctionTotals, currencyChangeBlocker, type ShipmentCorrection } from '../lib/shipmentCorrection'
+import { correctionFromShipment, correctionRates, correctionTotals, currencyChangeBlocker, type ShipmentCorrection } from '../lib/shipmentCorrection'
 import { generateInvoicePDF } from '../lib/pdf'
 import { formatAmount, type Currency, type Shipment } from '../types'
 
@@ -31,7 +31,7 @@ export default function EditShipmentModal({ shipment, onClose }: Props) {
   const hasPerItem = form.items.some(item => item.chargeBasis === 'PER_ITEM')
   let preview: ReturnType<typeof correctionTotals> | undefined
   let previewError = ''
-  try { preview = correctionTotals(form) } catch (err) { previewError = err instanceof Error ? err.message : 'Check the invoice values.' }
+  try { preview = correctionTotals(form, correctionRates(shipment)) } catch (err) { previewError = err instanceof Error ? err.message : 'Check the invoice values.' }
 
   function update<K extends keyof ShipmentCorrection>(key: K, value: ShipmentCorrection[K]) {
     requestId.current = crypto.randomUUID()
@@ -118,7 +118,7 @@ export default function EditShipmentModal({ shipment, onClose }: Props) {
       {form.items.map((item, index) => item.chargeBasis === 'PER_ITEM' ? (
         <div key={item.id} className="grid gap-3 sm:grid-cols-[1fr_12rem]">
           <label className="block text-xs font-medium text-slate-600">Item {index + 1} description<input className="form-input mt-1" value={item.description} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, description: event.target.value } : candidate))} /></label>
-          <label className="block text-xs font-medium text-slate-600">Price per piece (USD) × {item.quantity}<input className="form-input mt-1" type="number" min="0.01" step="any" value={item.unitPriceUsd ?? ''} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, unitPriceUsd: event.target.value } : candidate))} /></label>
+          <label className="block text-xs font-medium text-slate-600">Price per piece ({item.priceCurrency ?? 'USD'}) × {item.quantity}<input className="form-input mt-1" type="number" min="0.01" step="any" value={item.unitPrice ?? ''} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, unitPrice: event.target.value } : candidate))} /></label>
         </div>
       ) : <label key={item.id} className="block text-xs font-medium text-slate-600">Item {index + 1} description<input className="form-input mt-1" value={item.description} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, description: event.target.value } : candidate))} /></label>)}
       <div className="grid gap-3 sm:grid-cols-2">

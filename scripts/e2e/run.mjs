@@ -169,12 +169,7 @@ try {
     if ((await backend.q('select count(*)::int n from public.shipment_drafts'))[0].n !== 0) throw new Error('draft not deleted')
   })
 
-  await step('phones can be charged per piece next to cargo charged by KG', async () => {
-    // The emulation returns dates as timestamps, so a rate effective today
-    // compares as later than today; date the seeded rates from yesterday.
-    await backend.q("update public.shipping_rates set effective_from = current_date - 1")
-    await page.reload()
-    await page.locator('aside').waitFor()
+  await step('phones can be charged per piece in TZS next to cargo charged by KG', async () => {
     await nav('Dashboard')
     await page.getByRole('button', { name: /Add Shipment/ }).click()
     const main = page.locator('main')
@@ -187,13 +182,14 @@ try {
     await page.getByLabel('Description *').nth(1).fill('Phones')
     await page.getByLabel('Quantity *').nth(1).fill('5')
     await page.getByLabel('How item 2 is charged').selectOption('PER_ITEM')
-    await page.getByLabel('Price per piece (USD) *').fill('20')
-    await page.getByText('USD 100.00').first().waitFor()
+    await page.getByLabel('Price per piece *').fill('50000')
+    await page.getByLabel('Price currency for item 2').selectOption('TZS')
+    await page.getByText('TZS 250,000').first().waitFor()
     await shot(page, '07c-per-piece-items')
     await next()
     await page.getByLabel('Total Weight (KG) *').fill('10')
     await next()
-    await page.getByTestId('per-item-breakdown').getByText('USD 200.00').waitFor()
+    await page.getByTestId('per-item-breakdown').getByText('USD 196.15').waitFor()
     await shot(page, '07d-per-piece-pricing')
     await next() // to currency (USD)
     await next() // to review
@@ -202,10 +198,11 @@ try {
     await main.getByRole('button', { name: 'Create Shipment & Invoice' }).click()
     await page.getByText('Shipment Created Successfully').waitFor({ timeout: 15000 })
     const [row] = await backend.q("select id, base_amount_usd, per_item_amount_usd, invoice_amount from public.shipments where customer_name_snapshot = 'Phone Customer'")
-    if (Number(row.base_amount_usd) !== 200 || Number(row.per_item_amount_usd) !== 100 || Number(row.invoice_amount) !== 200)
+    // 10 kg x USD 10 + 5 x TZS 50,000 (USD 96.15 at 2,600) on a USD invoice.
+    if (Number(row.base_amount_usd) !== 196.15 || Number(row.per_item_amount_usd) !== 96.15 || Number(row.invoice_amount) !== 196.15)
       throw new Error(`wrong totals: ${JSON.stringify(row)}`)
-    const items = await backend.q('select description, charge_basis, unit_price_usd, line_amount_usd from public.shipment_items where shipment_id = $1 order by sort_order', [row.id])
-    if (items[1].charge_basis !== 'PER_ITEM' || Number(items[1].line_amount_usd) !== 100 || items[0].charge_basis !== 'MEASUREMENT')
+    const items = await backend.q('select description, charge_basis, unit_price, price_currency, unit_price_usd, line_amount_usd from public.shipment_items where shipment_id = $1 order by sort_order', [row.id])
+    if (items[1].charge_basis !== 'PER_ITEM' || items[1].price_currency !== 'TZS' || Number(items[1].unit_price) !== 50000 || items[0].charge_basis !== 'MEASUREMENT')
       throw new Error(`wrong items: ${JSON.stringify(items)}`)
   })
 
