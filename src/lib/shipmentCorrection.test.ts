@@ -34,10 +34,18 @@ test('currency changes protect payment, extra charge and expense histories', () 
 })
 
 test('items charged per piece are added to the weight charge and can be repriced', () => {
-  const phones = { id: 'p', description: 'Phones', quantity: 5, chargeBasis: 'PER_ITEM' as const, unitPriceUsd: '20' }
+  const phones = { id: 'p', description: 'Phones', quantity: 5, chargeBasis: 'PER_ITEM' as const, unitPrice: '20' }
   assert.deepEqual(correctionTotals(form({ measurement: '10', rateUsd: '12', items: [{ id: 'c', description: 'Clothes' }, phones] })),
     { baseUsd: 220, weightUsd: 120, perItemUsd: 100, freight: 220, gross: 220, net: 220 })
-  assert.equal(correctionTotals(form({ measurement: '0', items: [{ ...phones, unitPriceUsd: '25' }] })).net, 125)
-  assert.throws(() => correctionTotals(form({ items: [{ ...phones, unitPriceUsd: '0' }] })), /price per piece/)
+  assert.equal(correctionTotals(form({ measurement: '0', items: [{ ...phones, unitPrice: '25' }] })).net, 125)
+  assert.throws(() => correctionTotals(form({ items: [{ ...phones, unitPrice: '0' }] })), /price per piece/)
   assert.throws(() => correctionTotals(form({ measurement: '0' })), /greater than zero/)
+})
+test('per-piece prices in TZS stay exact on a TZS invoice and use saved rates otherwise', () => {
+  const phones = { id: 'p', description: 'Phones', quantity: 3, chargeBasis: 'PER_ITEM' as const, priceCurrency: 'TZS' as const, unitPrice: '60000' }
+  const tzs = correctionTotals(form({ measurement: '10', rateUsd: '12', currency: 'TZS', exchangeRate: '2600', exchangeRateDate: '2026-12-09', items: [phones] }))
+  assert.equal(tzs.net, 492000)
+  const usd = correctionTotals(form({ measurement: '10', rateUsd: '12', items: [phones] }), { usdToTzs: 2600 })
+  assert.equal(usd.net, 189.23)
+  assert.throws(() => correctionTotals(form({ items: [phones] })), /exchange rate for TZS/)
 })

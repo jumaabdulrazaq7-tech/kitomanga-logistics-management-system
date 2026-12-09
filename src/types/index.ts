@@ -171,7 +171,11 @@ export interface ShipmentItem {
   qrCreatedAt?: string
   /** Defaults to MEASUREMENT. */
   chargeBasis?: ItemChargeBasis
-  /** Price per piece in USD, only for PER_ITEM items. */
+  /** Price per piece as entered, in priceCurrency (PER_ITEM only). */
+  unitPrice?: number
+  /** Currency of unitPrice: USD, AED or TZS. Defaults to USD. */
+  priceCurrency?: Currency
+  /** unitPrice converted to USD with the shipment's exchange rate. */
   unitPriceUsd?: number
   /** quantity x unitPriceUsd, computed by the database. */
   lineAmountUsd?: number

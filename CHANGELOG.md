@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Per-piece prices in USD, AED (Dirham) or TZS
+- The price per piece now has a currency choice. It is converted to USD with
+  the shipment's exchange rate; when it is in the invoice currency it is billed
+  exactly as entered (e.g. 5 x TZS 50,000 = TZS 250,000 on a TZS invoice).
+- Migration `20261209150000_per_item_price_currency.sql` adds
+  `shipment_items.unit_price` and `price_currency` (existing per-piece prices
+  become USD) and updates `create_shipment` / `correct_shipment_invoice`.
+- `pnpm test:db:per-item-currency` and new unit tests cover it. The local
+  PostgreSQL emulation now returns dates as `YYYY-MM-DD`, like the real API.
+
 ### Items charged per piece (e.g. phones)
 - Each cargo item can be charged **By KG/CBM** (as before) or **Per piece**
   with a USD price per piece. The shipment total is weight/CBM x rate plus
