@@ -503,7 +503,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
                       const allocated = allocatedQuantity(item.id, packingAllocations, packingLists)
                       const available = availableQuantity(item, packingAllocations, packingLists)
                       return <div key={item.id || item.itemNumber} className="rounded-xl border border-slate-200 p-3">
-                        <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><div className="font-semibold text-sm text-slate-800">{item.itemNumber}. {item.description}</div><div className="font-mono text-[11px] font-semibold text-navy-700 mt-0.5">{item.itemCode || 'Item code pending'}</div><div className="text-xs text-slate-500 mt-1">Original {formatPackingQuantity(item.quantity)} {item.unit} · Allocated {formatPackingQuantity(allocated)} · Available {formatPackingQuantity(available)}</div></div></div>
+                        <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><div className="font-semibold text-sm text-slate-800">{item.itemNumber}. {item.description}</div><div className="font-mono text-[11px] font-semibold text-navy-700 mt-0.5">{item.itemCode || 'Item code pending'}</div><div className="text-xs text-slate-500 mt-1">Original {formatPackingQuantity(item.quantity)} {item.unit} · Allocated {formatPackingQuantity(allocated)} · Available {formatPackingQuantity(available)}</div>{item.chargeBasis === 'PER_ITEM' && <div className="mt-1 text-xs font-semibold text-navy-700">Charged per piece: {formatPackingQuantity(item.quantity)} × USD {item.unitPriceUsd} = {formatAmount(item.lineAmountUsd ?? 0, 'USD')}</div>}</div></div>
                         {item.itemCode && <div className="mt-2 grid gap-2 sm:grid-cols-3"><button onClick={() => { setItemQrCode(item.itemCode!); setStickerCopies(1) }} className="secondary-button min-h-11 text-xs">View QR</button><button onClick={() => handlePrintItemSticker(item.itemCode!)} className="secondary-button min-h-11 text-xs">Print Sticker</button><button onClick={() => onNavigate('item-detail', item.itemCode)} className="secondary-button min-h-11 text-xs">Item Details</button></div>}
                       </div>
                     })}
@@ -524,6 +524,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
                   <MetricChip label="Standard Rate" value={`USD ${shipment.standardRateUsd ?? '—'}`} />
                   <MetricChip label="Applied Rate" value={`USD ${shipment.appliedRateUsd ?? '—'}`} />
                   <MetricChip label="Base Amount" value={formatAmount(shipment.baseAmountUsd, 'USD')} />
+                  {(shipment.perItemAmountUsd ?? 0) > 0 && <MetricChip label="Charged per piece" value={formatAmount(shipment.perItemAmountUsd ?? 0, 'USD')} />}
                 </div>
               )}
               {shipment.rateOverridden && <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-xs text-amber-800">Authorized rate override applied. Internal reason is retained in the audit trail.</div>}

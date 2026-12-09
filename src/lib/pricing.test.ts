@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { calculateBaseAmount, calculateCbm, convertUsd, invoiceAmountFor } from './pricing.ts'
+import { calculateBaseAmount, calculateCbm, convertUsd, invoiceAmountFor, itemLineAmountUsd, perItemAmountUsd, shipmentBaseAmountUsd } from './pricing.ts'
 import { findApplicableExchangeRate } from './exchangeRateService.ts'
 import type { ExchangeRate } from '../types/index.ts'
 
@@ -59,4 +59,22 @@ test('an old shipment snapshot is independent from later configured rates', () =
   })
   assert.equal(calculateBaseAmount('20', '12'), '240.00')
   assert.equal(invoiceAmountFor('240', 'TZS', String(rates[1].usdToTzs)), '626400')
+})
+
+test('items charged per piece: 5 phones x USD 20 is USD 100.00', () => {
+  assert.equal(itemLineAmountUsd({ quantity: 5, chargeBasis: 'PER_ITEM', unitPriceUsd: 20 }), '100.00')
+  assert.equal(itemLineAmountUsd({ quantity: 5, chargeBasis: 'MEASUREMENT', unitPriceUsd: 20 }), '0.00')
+  assert.equal(itemLineAmountUsd({ quantity: 3, chargeBasis: 'PER_ITEM', unitPriceUsd: 0 }), '0.00')
+  assert.equal(perItemAmountUsd([
+    { quantity: 3, chargeBasis: 'PER_ITEM', unitPriceUsd: '33.335' },
+    { quantity: 2, chargeBasis: 'PER_ITEM', unitPriceUsd: '0.105' },
+    { quantity: 9 },
+  ]), '100.22')
+})
+
+test('mixed shipment adds per-piece items to the weight charge', () => {
+  const items = [{ quantity: 2 }, { quantity: 5, chargeBasis: 'PER_ITEM' as const, unitPriceUsd: 20 }]
+  assert.equal(shipmentBaseAmountUsd('10', '12', items), '220.00')
+  assert.equal(shipmentBaseAmountUsd('', '12', items), '100.00')
+  assert.equal(shipmentBaseAmountUsd('0', '12', [{ quantity: 1 }]), '0.00')
 })

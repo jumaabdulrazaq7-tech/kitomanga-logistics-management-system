@@ -306,13 +306,25 @@ export async function generateInvoicePDF(
   y += 6
 
   // ── Cargo items ──
+  // Items charged per piece (e.g. phones) show their price; the rest are
+  // covered by the weight/CBM charge.
+  const perItemTotal = shipment.perItemAmountUsd ?? 0
+  const hasPerItem = shipment.items.some(item => item.chargeBasis === 'PER_ITEM')
+  const allPerItem = hasPerItem && shipment.items.every(item => item.chargeBasis === 'PER_ITEM')
+  const unitLabel = shipment.pricingUnit || 'unit'
   const cargoRows = shipment.items.length > 0
-    ? shipment.items.map(item => [String(item.itemNumber), item.description, String(item.quantity), item.unit])
+    ? shipment.items.map(item => {
+      const row = [String(item.itemNumber), item.description, String(item.quantity), item.unit]
+      if (!hasPerItem) return row
+      return item.chargeBasis === 'PER_ITEM'
+        ? [...row, `USD ${item.unitPriceUsd} / piece`, formatAmount(item.lineAmountUsd ?? 0, 'USD')]
+        : [...row, `By ${unitLabel}`, 'In freight']
+    })
     : [['1', shipment.description, String(shipment.pcs), 'PCS']]
 
   autoTable(doc, {
     startY: y,
-    head: [['No.', 'Cargo Item', 'Quantity', 'Unit']],
+    head: [hasPerItem ? ['No.', 'Cargo Item', 'Quantity', 'Unit', 'Charged', 'Amount'] : ['No.', 'Cargo Item', 'Quantity', 'Unit']],
     body: cargoRows,
     styles: { fontSize: 8, cellPadding: 3 },
     headStyles: { fillColor: documentColors(settings).navy },
@@ -325,7 +337,12 @@ export async function generateInvoicePDF(
     ? `${shipment.volumeCbm} CBM`
     : `${shipment.weightKg} KG`
   const appliedRate = shipment.appliedRateUsd ?? shipment.baseRate
-  const freightDescription = `${shipment.shipmentType} — ${measurement} × USD ${appliedRate}/${shipment.pricingUnit || 'unit'}`
+  const weightDescription = `${measurement} × USD ${appliedRate}/${unitLabel}`
+  const freightDescription = allPerItem
+    ? `${shipment.shipmentType} — charged per piece`
+    : hasPerItem
+      ? `${shipment.shipmentType} — ${weightDescription} + items charged per piece`
+      : `${shipment.shipmentType} — ${weightDescription}`
   const billableChargeRows = extraCharges
     .filter(charge => charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer')
     .map(charge => [
@@ -335,6 +352,7 @@ export async function generateInvoicePDF(
   const financialRows = [
     ['Shipping Method', shipment.shipmentType],
     ['Shipping Calculation', freightDescription],
+    ...(hasPerItem ? [['Charged per piece USD', formatAmount(perItemTotal, 'USD')]] : []),
     ['Base Amount USD', formatAmount(shipment.baseAmountUsd ?? shipment.baseRate, 'USD')],
     ['Selected Invoice Currency', invoiceCurrency],
     ['Exchange Rate Used', shipment.selectedExchangeRate ? `1 USD = ${shipment.selectedExchangeRate} ${invoiceCurrency}` : 'Not applicable'],
@@ -965,6 +983,9 @@ export async function printShipmentReceipt(
     startY: y,
     head: [['Charge', 'Amount']],
     body: [
+      ...shipment.items
+        .filter(item => item.chargeBasis === 'PER_ITEM')
+        .map(item => [`${item.description}: ${item.quantity} × USD ${item.unitPriceUsd} per piece`, formatAmount(item.lineAmountUsd ?? 0, 'USD')]),
       ['Base Amount USD', formatAmount(shipment.baseAmountUsd ?? shipment.baseRate, 'USD')],
       ['Invoice Currency', invoiceCurrency],
       ['Base Invoice', formatAmount(financial.baseShipmentCharges, invoiceCurrency)],

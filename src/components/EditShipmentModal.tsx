@@ -28,6 +28,7 @@ export default function EditShipmentModal({ shipment, onClose }: Props) {
   )
   const paid = getPaymentsForShipment(shipment.id).filter(payment => payment.status === 'POSTED').reduce((sum, payment) => sum + payment.amount, 0)
   const billable = getExtraChargesForShipment(shipment.id).filter(charge => charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer').reduce((sum, charge) => sum + charge.amount, 0)
+  const hasPerItem = form.items.some(item => item.chargeBasis === 'PER_ITEM')
   let preview: ReturnType<typeof correctionTotals> | undefined
   let previewError = ''
   try { preview = correctionTotals(form) } catch (err) { previewError = err instanceof Error ? err.message : 'Check the invoice values.' }
@@ -114,11 +115,16 @@ export default function EditShipmentModal({ shipment, onClose }: Props) {
       </div>
       <p className="text-xs text-slate-500">These customer details apply to this shipment and invoice.</p>
       <label className="block text-xs font-medium text-slate-600">Cargo description *<textarea className="form-input mt-1" rows={2} value={form.description} onChange={event => update('description', event.target.value)} /></label>
-      {form.items.map((item, index) => <label key={item.id} className="block text-xs font-medium text-slate-600">Item {index + 1} description<input className="form-input mt-1" value={item.description} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, description: event.target.value } : candidate))} /></label>)}
+      {form.items.map((item, index) => item.chargeBasis === 'PER_ITEM' ? (
+        <div key={item.id} className="grid gap-3 sm:grid-cols-[1fr_12rem]">
+          <label className="block text-xs font-medium text-slate-600">Item {index + 1} description<input className="form-input mt-1" value={item.description} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, description: event.target.value } : candidate))} /></label>
+          <label className="block text-xs font-medium text-slate-600">Price per piece (USD) × {item.quantity}<input className="form-input mt-1" type="number" min="0.01" step="any" value={item.unitPriceUsd ?? ''} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, unitPriceUsd: event.target.value } : candidate))} /></label>
+        </div>
+      ) : <label key={item.id} className="block text-xs font-medium text-slate-600">Item {index + 1} description<input className="form-input mt-1" value={item.description} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, description: event.target.value } : candidate))} /></label>)}
       <div className="grid gap-3 sm:grid-cols-2">
-        {input(shipment.shipmentType === 'Air Cargo' ? 'Weight (kg) *' : 'Volume (CBM) *', 'measurement', 'number')}
+        {input(shipment.shipmentType === 'Air Cargo' ? `Weight (kg)${hasPerItem ? ', items charged by kg' : ' *'}` : `Volume (CBM)${hasPerItem ? ', items charged by CBM' : ' *'}`, 'measurement', 'number')}
         {input(`Rate (USD / ${shipment.shipmentType === 'Air Cargo' ? 'kg' : 'CBM'}) *`, 'rateUsd', 'number')}
-        <label className="block text-xs font-medium text-slate-600">Freight total (USD)<input className="form-input mt-1" type="number" min="0.01" step="0.01" value={preview?.baseUsd ?? ''} onChange={event => { if (Number(form.measurement) > 0) update('rateUsd', (Number(event.target.value) / Number(form.measurement)).toFixed(6)) }} /><span className="mt-1 block text-[11px] text-slate-400">Changing the total adjusts the rate per kg/CBM.</span></label>
+        <label className="block text-xs font-medium text-slate-600">{hasPerItem ? 'Weight/CBM charge (USD)' : 'Freight total (USD)'}<input className="form-input mt-1" type="number" min="0.01" step="0.01" value={preview?.weightUsd ?? ''} onChange={event => { if (Number(form.measurement) > 0) update('rateUsd', (Number(event.target.value) / Number(form.measurement)).toFixed(6)) }} /><span className="mt-1 block text-[11px] text-slate-400">Changing the total adjusts the rate per kg/CBM.</span></label>
         <label className="block text-xs font-medium text-slate-600">Invoice currency<select aria-label="Invoice currency" className="form-input mt-1" value={form.currency} onChange={event => void changeCurrency(event.target.value as Currency)}>{(['USD', 'TZS', 'AED'] as Currency[]).map(currency => <option key={currency} value={currency} disabled={currency !== originalCurrency && Boolean(blocker)}>{currency}</option>)}</select></label>
         {form.currency !== 'USD' && input(`Exchange rate: 1 USD = ${form.currency} *`, 'exchangeRate', 'number')}
         {form.currency !== 'USD' && input('Exchange rate date *', 'exchangeRateDate', 'date')}
@@ -129,7 +135,7 @@ export default function EditShipmentModal({ shipment, onClose }: Props) {
       {blocker && <p className="text-xs text-amber-800">{blocker}</p>}
       <label className="block text-xs font-medium text-slate-600">Shipment notes<textarea className="form-input mt-1" rows={2} value={form.notes} onChange={event => update('notes', event.target.value)} /></label>
       <div className="rounded-xl bg-slate-50 p-3 text-sm" aria-live="polite">
-        {preview ? <><div>Freight: {formatAmount(preview.freight, form.currency)}</div><div>Invoice after discount: {formatAmount(preview.net, form.currency)}</div><div className="font-bold">Total Due: {formatAmount(preview.net + billable, form.currency)}</div></> : <p className="text-amber-800">{previewError}</p>}
+        {preview ? <>{hasPerItem && <div>Charged per piece: {formatAmount(preview.perItemUsd, 'USD')}</div>}<div>Freight: {formatAmount(preview.freight, form.currency)}</div><div>Invoice after discount: {formatAmount(preview.net, form.currency)}</div><div className="font-bold">Total Due: {formatAmount(preview.net + billable, form.currency)}</div></> : <p className="text-amber-800">{previewError}</p>}
       </div>
       <label className="block text-xs font-semibold text-slate-700">Reason for correction *<textarea className="form-input mt-1" rows={2} placeholder="e.g. Corrected weight, or customer requested a TZS invoice" value={reason} onChange={event => { requestId.current = crypto.randomUUID(); setReason(event.target.value) }} /></label>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}

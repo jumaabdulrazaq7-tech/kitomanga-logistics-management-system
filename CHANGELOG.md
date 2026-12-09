@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Items charged per piece (e.g. phones)
+- Each cargo item can be charged **By KG/CBM** (as before) or **Per piece**
+  with a USD price per piece. The shipment total is weight/CBM x rate plus
+  quantity x price for every per-piece item. A shipment of only per-piece
+  items has no weight/CBM charge.
+- Shown on Create Shipment (items, weight, price and review steps), Shipment
+  Detail, the invoice PDF (Charged / Amount columns and a "Charged per piece
+  USD" line) and the shipment receipt PDF. Edit Shipment can correct the price
+  per piece with a reason, like any other invoice correction.
+- Migration `20261209090000_per_item_pricing_and_storage_locations.sql` adds
+  `shipment_items.charge_basis`, `unit_price_usd`, `line_amount_usd` and
+  `shipments.per_item_amount_usd`; `create_shipment` checks the per-piece total
+  on the server and `correct_shipment_invoice` recalculates it. Existing items
+  are `MEASUREMENT` and existing totals do not change.
+
+### Storage by location
+- Storage now shows where each item is: **Dubai** (not yet dispatched),
+  **In transit** (dispatched, not yet arrived) or **Dar es Salaam** (arrived,
+  not yet collected), with a count per location and a filter.
+- `search_inventory` gains `p_location` and per-location quantities;
+  `inventory_location_summary()` gives the totals.
+- `pnpm test:db:per-item`, new unit tests and two browser checks cover both.
+
 ### Shipment drafts (unfinished shipments)
 - The Create Shipment form now saves itself as a draft while staff type. Leaving
   the page, closing the tab, losing the connection or signing out keeps

@@ -4,7 +4,7 @@ import type {
   Customer, Shipment, PackingList, PaymentRecord, PaymentRefund,
   Expense, CompanySettings, ShipmentStatus, StatusEvent,
   PackingBox, PackingAllocation, StatusTransitionInput,
-  InventoryFilters, InventoryRow, InventoryItemDetail,
+  InventoryFilters, InventoryRow, InventoryItemDetail, InventoryLocationSummary,
   CargoExtraCharge, CargoExtraChargeInput, CreatePaymentInput,
 } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
@@ -60,6 +60,9 @@ function mapShipment(r: any): Shipment {
       sortOrder: item.sort_order,
       qrToken: item.qr_token ?? undefined,
       qrCreatedAt: item.qr_created_at ?? undefined,
+      chargeBasis: item.charge_basis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT',
+      unitPriceUsd: item.unit_price_usd == null ? undefined : Number(item.unit_price_usd),
+      lineAmountUsd: item.line_amount_usd == null ? undefined : Number(item.line_amount_usd),
     })),
     weightKg: Number(r.weight_kg), volumeCbm: Number(r.volume_cbm), pcs: r.pcs,
     shippingRate: r.shipping_rate, baseRate: Number(r.base_rate), otherCharges: Number(r.other_charges),
@@ -77,6 +80,7 @@ function mapShipment(r: any): Shipment {
     overrideTimestamp: r.override_timestamp ?? undefined,
     baseCurrency: 'USD',
     baseAmountUsd: r.base_amount_usd == null ? undefined : Number(r.base_amount_usd),
+    perItemAmountUsd: Number(r.per_item_amount_usd ?? 0),
     usdToTzsRateUsed: r.usd_to_tzs_rate_used == null ? undefined : Number(r.usd_to_tzs_rate_used),
     usdToAedRateUsed: r.usd_to_aed_rate_used == null ? undefined : Number(r.usd_to_aed_rate_used),
     selectedExchangeRate: r.selected_exchange_rate == null ? undefined : Number(r.selected_exchange_rate),
@@ -340,6 +344,7 @@ interface AppState {
   // just calls these on demand rather than the browser holding a second,
   // possibly-stale copy of the whole inventory.
   searchInventory: (filters: InventoryFilters, limit: number, offset: number) => Promise<{ rows: InventoryRow[]; totalCount: number }>
+  getInventoryLocationSummary: () => Promise<InventoryLocationSummary[]>
   recordItemReturn: (shipmentItemId: string, quantity: number, reason?: string) => Promise<void>
   getInventoryItemDetail: (shipmentItemId: string) => Promise<InventoryItemDetail>
 
@@ -508,6 +513,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
           quantity: item.quantity,
           unit: item.unit,
           sortOrder: item.sortOrder,
+          chargeBasis: item.chargeBasis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT',
+          ...(item.chargeBasis === 'PER_ITEM' ? { unitPriceUsd: item.unitPriceUsd } : {}),
         })),
         p_finalize_invoice: Boolean(data.invoiceFinalizedAt),
       })
@@ -1020,6 +1027,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       p_returned_only: filters.returnedOnly ?? false,
       p_limit: limit,
       p_offset: offset,
+      p_location: filters.location || null,
     })) as any[]
     const totalCount = rows.length > 0 ? Number(rows[0].total_count) : 0
     return {
@@ -1033,6 +1041,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
         dispatchedQuantity: Number(r.dispatched_quantity),
         returnedQuantity: Number(r.returned_quantity),
         storageQuantity: Number(r.storage_quantity),
+        dubaiQuantity: Number(r.dubai_quantity),
+        inTransitQuantity: Number(r.in_transit_quantity),
+        darQuantity: Number(r.dar_quantity),
         shipmentId: r.shipment_id,
         trackingNumber: r.tracking_number,
         shipmentStatus: r.shipment_status,
@@ -1042,6 +1053,16 @@ export const useAppStore = create<AppState>()((set, get) => ({
       })),
       totalCount,
     }
+  },
+
+  getInventoryLocationSummary: async () => {
+    const rows = throwIfError(await supabase.rpc('inventory_location_summary')) as any[]
+    return rows.map((r): InventoryLocationSummary => ({
+      location: r.location,
+      shipmentCount: Number(r.shipment_count),
+      itemCount: Number(r.item_count),
+      quantity: Number(r.quantity),
+    }))
   },
 
   recordItemReturn: async (shipmentItemId, quantity, reason) => {
