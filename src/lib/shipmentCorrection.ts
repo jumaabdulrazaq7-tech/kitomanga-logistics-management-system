@@ -10,7 +10,10 @@ export interface ShipmentCorrection {
   destinationCity: string
   description: string
   notes: string
+  /** Air Cargo: weight in kg. Sea Cargo: volume in CBM. This is what is charged. */
   measurement: string
+  /** Sea Cargo only: the weight in kg. It is recorded but not charged. */
+  weightKg?: string
   rateUsd: string
   currency: Currency
   exchangeRate: string
@@ -31,6 +34,7 @@ export function correctionFromShipment(shipment: Shipment): ShipmentCorrection {
     origin: shipment.origin, destination: shipment.destination, destinationCity: shipment.destinationCity,
     description: shipment.description, notes: shipment.notes || '',
     measurement: String(shipment.shipmentType === 'Air Cargo' ? shipment.weightKg : shipment.volumeCbm),
+    ...(shipment.shipmentType === 'Sea Cargo' ? { weightKg: String(shipment.weightKg ?? 0) } : {}),
     rateUsd: String(shipment.appliedRateUsd ?? ''),
     currency: shipment.invoiceCurrency ?? shipment.currency,
     exchangeRate: String(shipment.selectedExchangeRate ?? (shipment.invoiceCurrency === 'TZS' ? shipment.usdToTzsRateUsed : shipment.invoiceCurrency === 'AED' ? shipment.usdToAedRateUsed : 1) ?? ''),
@@ -67,6 +71,9 @@ export function correctionTotals(form: ShipmentCorrection, snapshot: UsdRates = 
   const perItemUsd = perItemAmountUsd(priced)
   if (Number(form.measurement) < 0 || Number(form.rateUsd) <= 0 || (Number(form.measurement) === 0 && Number(perItemUsd) === 0)) {
     throw new Error('Weight/CBM and the USD rate must be greater than zero.')
+  }
+  if (form.weightKg !== undefined && (!form.weightKg.trim() || !Number.isFinite(Number(form.weightKg)) || Number(form.weightKg) < 0)) {
+    throw new Error('Weight (kg) must be zero or more.')
   }
   if (Number(form.otherCharges) < 0 || Number(form.discount) < 0) throw new Error('Charges and discount cannot be negative.')
   if (form.currency !== 'USD' && (Number(form.exchangeRate) <= 0 || !form.exchangeRateDate)) throw new Error('Enter a positive exchange rate and its date.')

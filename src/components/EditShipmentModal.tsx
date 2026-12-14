@@ -99,7 +99,7 @@ export default function EditShipmentModal({ shipment, onClose }: Props) {
     submitGuard.current = false
   }
 
-  const input = (label: string, key: keyof Omit<ShipmentCorrection, 'items' | 'currency'>, type = 'text') => (
+  const input = (label: string, key: keyof Omit<ShipmentCorrection, 'items' | 'currency' | 'weightKg'>, type = 'text') => (
     <label className="block text-xs font-medium text-slate-600">{label}
       <input disabled={paid > 0 && (key === 'exchangeRate' || key === 'exchangeRateDate')} className="form-input mt-1" type={type} step={type === 'number' ? 'any' : undefined} min={type === 'number' ? '0' : undefined} value={form[key]} onChange={event => update(key, event.target.value)} />
     </label>
@@ -123,6 +123,7 @@ export default function EditShipmentModal({ shipment, onClose }: Props) {
       ) : <label key={item.id} className="block text-xs font-medium text-slate-600">Item {index + 1} description<input className="form-input mt-1" value={item.description} onChange={event => update('items', form.items.map((candidate, i) => i === index ? { ...candidate, description: event.target.value } : candidate))} /></label>)}
       <div className="grid gap-3 sm:grid-cols-2">
         {input(shipment.shipmentType === 'Air Cargo' ? `Weight (kg)${hasPerItem ? ', items charged by kg' : ' *'}` : `Volume (CBM)${hasPerItem ? ', items charged by CBM' : ' *'}`, 'measurement', 'number')}
+        {form.weightKg !== undefined && <label className="block text-xs font-medium text-slate-600">Weight (kg)<input className="form-input mt-1" type="number" step="any" min="0" value={form.weightKg} onChange={event => update('weightKg', event.target.value)} /><span className="mt-1 block text-[11px] text-slate-400">Recorded on the label and packing list. Sea cargo is charged by CBM, so this does not change the invoice.</span></label>}
         {input(`Rate (USD / ${shipment.shipmentType === 'Air Cargo' ? 'kg' : 'CBM'}) *`, 'rateUsd', 'number')}
         <label className="block text-xs font-medium text-slate-600">{hasPerItem ? 'Weight/CBM charge (USD)' : 'Freight total (USD)'}<input className="form-input mt-1" type="number" min="0.01" step="0.01" value={preview?.weightUsd ?? ''} onChange={event => { if (Number(form.measurement) > 0) update('rateUsd', (Number(event.target.value) / Number(form.measurement)).toFixed(6)) }} /><span className="mt-1 block text-[11px] text-slate-400">Changing the total adjusts the rate per kg/CBM.</span></label>
         <label className="block text-xs font-medium text-slate-600">Invoice currency<select aria-label="Invoice currency" className="form-input mt-1" value={form.currency} onChange={event => void changeCurrency(event.target.value as Currency)}>{(['USD', 'TZS', 'AED'] as Currency[]).map(currency => <option key={currency} value={currency} disabled={currency !== originalCurrency && Boolean(blocker)}>{currency}</option>)}</select></label>
