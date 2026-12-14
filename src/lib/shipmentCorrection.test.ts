@@ -49,3 +49,10 @@ test('per-piece prices in TZS stay exact on a TZS invoice and use saved rates ot
   assert.equal(usd.net, 189.23)
   assert.throws(() => correctionTotals(form({ items: [phones] })), /exchange rate for TZS/)
 })
+
+test('Sea Cargo weight (kg) can be corrected without changing the invoice', () => {
+  const base = correctionTotals(form())
+  assert.deepEqual(correctionTotals(form({ weightKg: '350.5' })), base)
+  assert.deepEqual(correctionTotals(form({ weightKg: '0' })), base)
+  for (const weightKg of ['', '-1', 'NaN']) assert.throws(() => correctionTotals(form({ weightKg })), /Weight \(kg\)/)
+})

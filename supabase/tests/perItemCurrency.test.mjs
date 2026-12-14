@@ -79,9 +79,28 @@ try {
   assert.equal(Number(corrected.invoice_amount), 312000 + 180000)
   pass('Edit Shipment corrects a TZS price per piece in TZS')
 
+  // Sea Cargo: 2 CBM x USD 300 = USD 600 -> TZS 1,560,000. Weight is recorded, not charged.
+  const sea = await create(shipment({ shipmentType: 'Sea Cargo', serviceType: 'Sea Cargo', pricingUnit: 'CBM', weightKg: 0, volumeCbm: 2,
+    shippingRate: 'USD 300 / CBM', standardRateUsd: 300, appliedRateUsd: 300, baseAmountUsd: 600,
+    baseRate: 1560000, totalAmount: 1560000, invoiceAmount: 1560000 }), [clothes])
+  const seaForm = { ...form, measurement: '2', rateUsd: '300', weightKg: '412.5',
+    items: sea.shipment_items.map(item => ({ id: item.id, description: item.description })) }
+  const seaCorrected = (await sql('select public.correct_shipment_invoice($1, $2::jsonb, $3, $4, $5::uuid) as r',
+    [sea.id, JSON.stringify(seaForm), 'Weighed at the warehouse', 1, randomUUID()]))[0].r.shipment
+  assert.equal(Number(seaCorrected.weight_kg), 412.5)
+  assert.equal(Number(seaCorrected.volume_cbm), 2)
+  assert.equal(Number(seaCorrected.invoice_amount), 1560000)
+  await assert.rejects(() => sql('select public.correct_shipment_invoice($1, $2::jsonb, $3, $4, $5::uuid) as r',
+    [sea.id, JSON.stringify({ ...seaForm, weightKg: '-1' }), 'Bad weight', 2, randomUUID()]), /Weight \(kg\)/)
+  const airKept = (await sql('select public.correct_shipment_invoice($1, $2::jsonb, $3, $4, $5::uuid) as r',
+    [tzs.id, JSON.stringify({ ...form, measurement: '11', weightKg: '999' }), 'Air weight corrected', 2, randomUUID()]))[0].r.shipment
+  assert.equal(Number(airKept.weight_kg), 11)
+  pass('Edit Shipment corrects Sea Cargo weight (kg) without changing the invoice; Air Cargo weight stays the charged kg')
+
   await db.exec('reset role')
   const repo = path.resolve(import.meta.dirname, '../..')
   await db.exec(await fs.readFile(path.join(repo, 'supabase/migrations/20261209150000_per_item_price_currency.sql'), 'utf8'))
+  await db.exec(await fs.readFile(path.join(repo, 'supabase/migrations/20261214190000_edit_shipment_weight_kg.sql'), 'utf8'))
   pass('migration is repeatable')
   console.log(`\n${checks} per-piece currency checks passed.`)
 } catch (error) {
