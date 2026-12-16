@@ -44,7 +44,8 @@ export default function ItemDetails({ itemCode, onNavigate }: Props) {
 
   async function printSticker() {
     const opened = await printStickers([{ item, shipment, customer, copies }], settings)
-    opened ? toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`) : toast.error('Stickers could not be printed. Try again.')
+    if (opened) toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`)
+    else toast.error('Stickers could not be printed. Try again.')
   }
 
   async function addToBox() {

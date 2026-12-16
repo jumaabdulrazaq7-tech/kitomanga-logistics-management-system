@@ -4,7 +4,9 @@ import { useAppStore } from '../store/useAppStore'
 import { useAuthStore } from '../store/useAuthStore'
 import { hasPermission } from '../lib/permissions'
 import { customerAccountSummary, isCountedPayment, isCustomerPayment } from '../lib/customerAccount'
-import { generateInvoicePDF, printPackingList, printPaymentReceipt, printShippingLabel } from '../lib/pdf'
+import { generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShippingLabel, type StatementShipmentRow } from '../lib/pdf'
+import { businessToday } from '../lib/businessDate'
+import { statementWhatsappMessage, whatsappLink } from '../lib/whatsapp'
 import { CARGO_EXTRA_CHARGE_LABELS, formatAmount } from '../types'
 import type { Currency, Customer, PaymentRecord } from '../types'
 import { PaymentBadge, StatusBadge } from '../components/StatusBadge'
@@ -96,6 +98,33 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     return rows.sort((a, b) => b.date.localeCompare(a.date))
   }, [summary.rows, customerPayments, customerPackingLists, shipmentById, shipmentIds, canSeePayments])
 
+  const displayName = customer.company || customer.name
+  const statementRows = useMemo((): StatementShipmentRow[] => summary.rows.map(row => ({
+    shipment: row.shipment, currency: row.currency, voided: row.voided,
+    totalDue: row.financial.totalDue, paid: row.shipment.amountPaid, balance: row.financial.balance,
+  })), [summary.rows])
+
+  async function openStatement() {
+    setLoadingDoc('statement')
+    try {
+      const today = businessToday()
+      const url = await generateCustomerStatementPDF(customer, statementRows, customerPayments, settings, today, 'view')
+      setViewer({ url, title: `Statement · ${displayName}`, download: () => { generateCustomerStatementPDF(customer, statementRows, customerPayments, settings, today, 'download') } })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The statement could not be created.')
+    } finally {
+      setLoadingDoc(null)
+    }
+  }
+
+  const owed = Object.fromEntries((Object.entries(summary.byCurrency) as Array<[Currency, { outstanding: number }]>).map(([currency, totals]) => [currency, totals.outstanding]))
+  const balanceWhatsapp = whatsappLink(customer.phone, statementWhatsappMessage({
+    companyName: settings.companyName,
+    customerName: customer.name || displayName,
+    owed,
+    unpaidShipments: summary.rows.filter(row => !row.voided && row.financial.balance > 0.005).map(row => row.shipment.trackingNumber),
+  }))
+
   async function resolveDoc(doc: DocRow): Promise<{ url: string; download: () => void } | null> {
     const shipment = doc.shipmentId ? shipmentById.get(doc.shipmentId) : undefined
     if (doc.kind === 'invoice' && shipment) {
@@ -141,7 +170,6 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
 
   const currencies = CURRENCY_ORDER.filter(currency => summary.byCurrency[currency])
   const totalOutstanding = currencies.filter(currency => (summary.byCurrency[currency]?.outstanding ?? 0) > 0)
-  const displayName = customer.company || customer.name
   const lastActivity = [summary.lastShipmentAt?.slice(0, 10), summary.lastPaymentAt].filter(Boolean).sort().at(-1)
 
   const tabs: Array<{ key: Tab; label: string; count: number; show: boolean }> = [
@@ -177,6 +205,12 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
               <span className="text-slate-400">Customer since {customer.createdAt.slice(0, 10)}</span>
               {lastActivity && <span className="text-slate-400">Last activity {lastActivity}</span>}
             </div>
+            {canSeePayments && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={openStatement} disabled={loadingDoc === 'statement'} className="secondary-button min-h-10 text-xs">{loadingDoc === 'statement' ? 'Preparing…' : 'Statement (PDF)'}</button>
+                {balanceWhatsapp && <a href={balanceWhatsapp} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center rounded-lg border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Send balance on WhatsApp</a>}
+              </div>
+            )}
             {customer.notes && <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{customer.notes}</p>}
           </div>
         </div>

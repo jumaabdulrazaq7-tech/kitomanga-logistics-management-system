@@ -1,10 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
+import { businessToday } from '../lib/businessDate'
+import { AGING_BUCKETS, agingByCurrency, type AgingBucket } from '../lib/aging'
+import { daysBetween } from '../lib/dashboardStats'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal'
 import PageHeader from '../components/PageHeader'
 import { useAccountingStore } from '../store/useAccountingStore'
 import { useAppStore } from '../store/useAppStore'
-import { useAuthStore, canAccess } from '../store/useAuthStore'
+import { useAuthStore, canUser } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
 import { formatAmount } from '../types'
 import type { Currency, ExchangeRate, ExchangeRatePolicy } from '../types'
@@ -54,7 +57,7 @@ export default function FinancialReports() {
   const [voidTarget, setVoidTarget] = useState('')
   const [voidReason, setVoidReason] = useState('')
   const [saving, setSaving] = useState(false)
-  const [incomeForm, setIncomeForm] = useState({ date: new Date().toISOString().slice(0, 10), description: '', amount: '', currency: 'USD' as Currency, exchangeRate: '1', reference: '', receivingAccountCode: '1010' as '1000' | '1010' })
+  const [incomeForm, setIncomeForm] = useState({ date: businessToday(), description: '', amount: '', currency: 'USD' as Currency, exchangeRate: '1', reference: '', receivingAccountCode: '1010' as '1000' | '1010' })
 
   // journal_lines.debit/credit are always stored in USD (the accounting
   // base currency); everything downstream of `dataset` is USD. `conversionCurrency`
@@ -98,7 +101,7 @@ export default function FinancialReports() {
     && (!paymentMethod || payment.method === paymentMethod)
   ), [payments, from, to, paymentMethod])
   const scopedExpenses = useMemo(() => expenses.filter(expense => expense.status !== 'VOIDED' && (!from || expense.date >= from) && (!to || expense.date <= to)), [expenses, from, to])
-  const receivables = useMemo(() => shipments.map(shipment => {
+  const receivables = useMemo(() => shipments.filter(shipment => !shipment.voidedAt).map(shipment => {
     const financial = shipmentFinancialSummary(
       shipment.invoiceAmount ?? shipment.totalAmount,
       shipment.amountPaid,
@@ -146,7 +149,7 @@ export default function FinancialReports() {
     finally { setSaving(false) }
   }
 
-  if (!canAccess(currentUser?.role, 'reports')) return <div className="app-page"><div className="rounded-2xl border border-red-200 bg-red-50 p-6"><h2 className="font-bold text-red-900">Access restricted</h2><p className="mt-2 text-sm text-red-800">Financial reports require Manager or Admin access.</p></div></div>
+  if (!canUser(currentUser, 'reports')) return <div className="app-page"><div className="rounded-2xl border border-red-200 bg-red-50 p-6"><h2 className="font-bold text-red-900">Access restricted</h2><p className="mt-2 text-sm text-red-800">Financial reports require Manager or Admin access.</p></div></div>
   if (!loaded) return <div className="app-page"><div className="loading-state"><span className="brand-spinner" /><span>Loading accounting ledger</span></div></div>
   if (!available) return <div className="app-page"><PageHeader title="Financial Reports" description="Ledger-backed accounting" /><div className="rounded-2xl border border-amber-200 bg-amber-50 p-6"><h2 className="font-bold text-amber-950">Accounting migration pending</h2><p className="mt-2 max-w-3xl text-sm text-amber-900">The reporting UI is ready, but the accounting tables are not available in this database. Apply the reviewed migration to the intended non-production environment before functional DB testing. Existing invoices, payments, expenses and cargo data remain untouched.</p></div></div>
 
@@ -168,7 +171,7 @@ export default function FinancialReports() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `${title.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`
+    link.download = `${title.replace(/\s+/g, '_')}_${businessToday()}.csv`
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -213,7 +216,7 @@ export default function FinancialReports() {
         </div>
       </header>
       <div className="p-4 sm:p-5" ref={reportBodyRef}>
-        {report === 'dashboard' && <DashboardCards statement={statement} sheet={sheet} cash={cash} receivable={convertFromUsdBase(receivables.reduce((sum, row) => sum + invoiceBalanceUsd(row.shipment, row.balance), 0), conversionCurrency, new Date().toISOString().slice(0, 10), exchangeRates, settings.exchangeRatePolicy).amount} integrity={integrity} currency={conversionCurrency} />}
+        {report === 'dashboard' && <DashboardCards statement={statement} sheet={sheet} cash={cash} receivable={convertFromUsdBase(receivables.reduce((sum, row) => sum + invoiceBalanceUsd(row.shipment, row.balance), 0), conversionCurrency, businessToday(), exchangeRates, settings.exchangeRatePolicy).amount} integrity={integrity} currency={conversionCurrency} />}
         {report === 'income-statement' && <StatementTable statement={statement} currency={conversionCurrency} />}
         {report === 'income' && <JournalTable entries={scopedEntries.filter(entry => ['INVOICE', 'OTHER_INCOME'].includes(entry.referenceType))} currency={conversionCurrency} exchangeRates={exchangeRates} policy={settings.exchangeRatePolicy} />}
         {report === 'expenses' && <ExpenseTable rows={scopedExpenses} currency={conversionCurrency} exchangeRates={exchangeRates} policy={settings.exchangeRatePolicy} />}
@@ -285,7 +288,15 @@ function JournalTable({ entries, onVoid, currency, exchangeRates, policy }: { en
 function LedgerTable({ rows, currency }: { rows: ReturnType<typeof accountLedger>; currency: ReportingCurrency }) { return <ReportTable headers={['Date', 'Entry', 'Description', 'Debit', 'Credit', 'Running Balance']} rows={rows.map(row => [row.entry.entryDate, row.entry.entryNumber, row.line.description || row.entry.description, formatAmount(row.line.debit, currency), formatAmount(row.line.credit, currency), formatAmount(row.runningBalance, currency)])} /> }
 function ExpenseTable({ rows, currency, exchangeRates, policy }: { rows: ReturnType<typeof useAppStore.getState>['expenses']; currency: ReportingCurrency; exchangeRates: ExchangeRate[]; policy: ExchangeRatePolicy }) { return <ReportTable headers={['Number', 'Date', 'Payee / Description', 'Category', 'Original (Transaction Currency)', `Reporting Amount (${currency})`, 'Status']} rows={rows.map(row => [row.expenseNumber || '—', row.date, row.payee || row.description, row.category, `${row.currency} ${row.amount.toLocaleString()}`, reportingCell(row.reportingAmount ?? 0, row.date, currency, exchangeRates, policy), row.status || 'LEGACY'])} /> }
 function PaymentsTable({ rows, shipmentById, currency, exchangeRates, policy }: { rows: ReturnType<typeof useAppStore.getState>['payments']; shipmentById: Map<string, ReturnType<typeof useAppStore.getState>['shipments'][number]>; currency: ReportingCurrency; exchangeRates: ExchangeRate[]; policy: ExchangeRatePolicy }) { return <ReportTable headers={['Receipt', 'Date', 'Shipment', 'Method', 'Original (Transaction Currency)', `Reporting Amount (${currency})`, 'Status']} rows={rows.map(row => [row.receiptNumber, row.date, (row.shipmentId && shipmentById.get(row.shipmentId)?.trackingNumber) || row.shipmentTrackingSnapshot || '—', row.method, `${row.currency} ${row.amount.toLocaleString()}`, reportingCell(row.reportingAmount ?? 0, row.date, currency, exchangeRates, policy), row.status || 'LEGACY'])} /> }
-function ReceivablesTable({ rows }: { rows: Array<{ shipment: ReturnType<typeof useAppStore.getState>['shipments'][number]; invoice: number; paid: number; balance: number; customer: ReturnType<typeof useAppStore.getState>['customers'][number] | undefined }> }) { return <ReportTable headers={['Tracking', 'Customer', 'Invoice', 'Paid', 'Outstanding', 'Currency']} rows={rows.map(row => [row.shipment.trackingNumber, row.customer?.company || row.customer?.name || '—', row.invoice.toLocaleString(), row.paid.toLocaleString(), row.balance.toLocaleString(), row.shipment.invoiceCurrency ?? row.shipment.currency])} /> }
+function ReceivablesTable({ rows }: { rows: Array<{ shipment: ReturnType<typeof useAppStore.getState>['shipments'][number]; invoice: number; paid: number; balance: number; customer: ReturnType<typeof useAppStore.getState>['customers'][number] | undefined }> }) {
+  const today = businessToday()
+  const aging = agingByCurrency(rows.map(row => ({ balance: row.balance, currency: row.shipment.invoiceCurrency ?? row.shipment.currency, since: row.shipment.createdAt })), today)
+  const agingRows = (Object.entries(aging) as Array<[Currency, Record<AgingBucket, number>]>)
+  return <div className="space-y-4">
+    {agingRows.length > 0 && <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">How long balances have been unpaid</h3><ReportTable headers={['Currency', ...AGING_BUCKETS.map(bucket => `${bucket} days`)]} rows={agingRows.map(([currency, line]) => [currency, ...AGING_BUCKETS.map(bucket => line[bucket] ? formatAmount(line[bucket], currency) : '—')])} /></div>}
+    <ReportTable headers={['Tracking', 'Customer', 'Date', 'Days unpaid', 'Invoice', 'Paid', 'Outstanding', 'Currency']} rows={[...rows].sort((a, b) => a.shipment.createdAt.localeCompare(b.shipment.createdAt)).map(row => [row.shipment.trackingNumber, row.customer?.company || row.customer?.name || '—', row.shipment.createdAt.slice(0, 10), String(Math.max(0, daysBetween(row.shipment.createdAt, today))), row.invoice.toLocaleString(), row.paid.toLocaleString(), row.balance.toLocaleString(), row.shipment.invoiceCurrency ?? row.shipment.currency])} />
+  </div>
+}
 function CustomerStatement({ customerId, shipments, payments, customers, extraCharges }: { customerId: string; shipments: ReturnType<typeof useAppStore.getState>['shipments']; payments: ReturnType<typeof useAppStore.getState>['payments']; customers: ReturnType<typeof useAppStore.getState>['customers']; extraCharges: ReturnType<typeof useAppStore.getState>['extraCharges'] }) { if (!customerId) return <p className="py-10 text-center text-sm text-slate-500">Select a customer to generate a statement.</p>; const customer = customers.find(item => item.id === customerId); const customerShipments = shipments.filter(item => item.customerId === customerId); const ids = new Set(customerShipments.map(item => item.id)); const rows = [...customerShipments.map(item => ({ date: item.createdAt.slice(0, 10), ref: item.trackingNumber, description: 'Invoice and billable cargo charges', amount: shipmentFinancialSummary(item.invoiceAmount ?? item.totalAmount, item.amountPaid, extraCharges.filter(charge => charge.shipmentId === item.id && charge.status === 'ACTIVE')).totalDue, currency: item.invoiceCurrency ?? item.currency })), ...payments.filter(item => item.shipmentId && ids.has(item.shipmentId)).map(item => ({ date: item.date, ref: item.receiptNumber, description: 'Payment received', amount: -item.amount, currency: item.currency }))].sort((a, b) => a.date.localeCompare(b.date)); return <><div className="mb-4 font-bold text-slate-900">{customer?.company || customer?.name}</div><ReportTable headers={['Date', 'Reference', 'Description', 'Amount', 'Currency']} rows={rows.map(row => [row.date, row.ref, row.description, row.amount.toLocaleString(), row.currency])} /></> }
 function PeriodTable({ rows, currency }: { rows: Array<{ period: string; revenue: number; expense: number; profit: number }>; currency: ReportingCurrency }) { return <ReportTable headers={['Period', 'Revenue', 'Expense', 'Profit']} rows={rows.map(row => [row.period, formatAmount(row.revenue, currency), formatAmount(row.expense, currency), formatAmount(row.profit, currency)])} /> }
 function ReportTable({ headers, rows }: { headers: string[]; rows: Array<Array<React.ReactNode>> }) { return <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm"><thead><tr className="border-b bg-slate-50">{headers.map(header => <th key={header} className="px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-slate-500">{header}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row, index) => <tr key={String(row[0]) + index}>{row.map((cell, cellIndex) => <td key={cellIndex} className={`px-3 py-2.5 ${cellIndex >= row.length - 2 ? 'tabular-nums' : ''}`}>{cell}</td>)}</tr>)}{!rows.length && <tr><td colSpan={headers.length} className="py-10 text-center text-slate-400">No posted records for this selection.</td></tr>}</tbody></table></div> }

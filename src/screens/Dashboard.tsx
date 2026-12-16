@@ -1,12 +1,15 @@
 import ShipmentDraftsPanel from '../components/ShipmentDraftsPanel'
+import { businessToday } from '../lib/businessDate'
 import { useMemo } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { useRatesStore } from '../store/useRatesStore'
-import { canAccess, useAuthStore } from '../store/useAuthStore'
+import { useAuthStore } from '../store/useAuthStore'
+import { hasPermission } from '../lib/permissions'
+import CustomerLink from '../components/CustomerLink'
+import { dashboardStats, LONG_WAIT_DAYS, type AmountByCurrency } from '../lib/dashboardStats'
 import { findApplicableExchangeRate } from '../lib/exchangeRateService'
-import { shipmentFinancialSummary } from '../lib/accounting'
-import { STATUS_LABELS, STATUS_ORDER } from '../types'
-import type { ShipmentStatus } from '../types'
+import { formatAmount, STATUS_LABELS, STATUS_ORDER } from '../types'
+import type { Currency, ShipmentStatus } from '../types'
 import type { Screen } from '../App'
 
 interface Props {
@@ -15,26 +18,21 @@ interface Props {
 }
 
 export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props) {
-  const { shipments, settings, extraCharges } = useAppStore()
+  const { shipments, customers, payments, settings, extraCharges } = useAppStore()
   const exchangeRates = useRatesStore(state => state.exchangeRates)
   const currentUser = useAuthStore(state => state.currentUser)
-  const today = new Date().toISOString().slice(0, 10)
+  const canSeeMoney = hasPermission(currentUser?.role, 'payments.view', currentUser?.permissionsMode, currentUser?.permissions)
+  const today = businessToday()
+  // Exchange rates are dated in UTC by the database, so they are looked up by the UTC date.
+  const rateDay = new Date().toISOString().slice(0, 10)
 
-  const kpis = useMemo(() => {
-    const receivedToday = shipments.filter(s => s.createdAt === today).length
-    const waitingDispatch = shipments.filter(s => ['RECEIVED', 'PACKED'].includes(s.status)).length
-    const arrived = shipments.filter(s => s.status === 'ARRIVED').length
-    const outstanding = shipments.filter(shipment => shipmentFinancialSummary(
-      shipment.invoiceAmount ?? shipment.totalAmount,
-      shipment.amountPaid,
-      extraCharges.filter(charge => charge.shipmentId === shipment.id && charge.status === 'ACTIVE'),
-    ).balance > 0 && shipment.status !== 'DELIVERED')
-    const byStatus = Object.fromEntries(STATUS_ORDER.map(status => [status, shipments.filter(shipment => shipment.status === status).length])) as Record<ShipmentStatus, number>
-    return { receivedToday, waitingDispatch, arrived, outstandingCount: outstanding.length, byStatus }
-  }, [shipments, extraCharges, today])
+  const kpis = useMemo(
+    () => dashboardStats({ shipments, customers, payments, extraCharges, statuses: STATUS_ORDER }, today),
+    [shipments, customers, payments, extraCharges, today],
+  )
 
-  const todayFx = exchangeRates.find(rate => rate.rateDate === today)
-  const applicableFx = findApplicableExchangeRate(exchangeRates, today, settings.exchangeRatePolicy)
+  const todayFx = exchangeRates.find(rate => rate.rateDate === rateDay)
+  const applicableFx = findApplicableExchangeRate(exchangeRates, rateDay, settings.exchangeRatePolicy)
 
   return (
     <div className="app-page space-y-4 sm:space-y-6">
@@ -56,7 +54,7 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
           <div className="text-xs font-bold uppercase tracking-wide">Today's Exchange Rates</div>
           {todayFx ? <div className="text-sm mt-1">USD/TZS configured ✓ · USD/AED configured ✓</div> : applicableFx?.isCarryForward ? <div className="text-sm mt-1">Today's rates are missing. Using approved rates from {applicableFx.rate.rateDate}.</div> : <div className="text-sm mt-1 font-semibold">Today's exchange rates have not been configured.</div>}
         </div>
-        {canAccess(currentUser?.role, 'exchange_rates.manage') && <button onClick={() => onNavigate('settings')} className="secondary-button">Update Rates</button>}
+        {hasPermission(currentUser?.role, 'settings.edit', currentUser?.permissionsMode, currentUser?.permissions) && <button onClick={() => onNavigate('settings')} className="secondary-button">Update Rates</button>}
       </div>
 
       {/* KPI row */}
@@ -66,11 +64,58 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
         <KpiCard value={kpis.arrived} label="Arrived — Pending" trend="Ready / At port" color="text-emerald-600" bg="bg-emerald-50" icon={<AnchorIcon />} />
         <KpiCard
           value={kpis.outstandingCount}
-          label="Outstanding Invoices"
-          trend="Balances stay in each invoice currency"
+          label="Unpaid Shipments"
+          trend="Includes delivered cargo not yet paid for"
           color="text-red-600" bg="bg-red-50" icon={<AlertIcon />}
         />
       </div>
+
+      {canSeeMoney && (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          <MoneyCard title="Owed by customers" amounts={kpis.outstanding} empty="Nothing owed" tone="text-red-700" />
+          <MoneyCard title="Collected today" amounts={kpis.collectedToday} empty="No payments yet today" tone="text-emerald-700" />
+          <MoneyCard title={`Collected in ${monthLabel(today)}`} amounts={kpis.collectedThisMonth} empty="No payments this month" tone="text-emerald-700" />
+        </div>
+      )}
+
+      {canSeeMoney && (kpis.topDebtors.length > 0 || kpis.waitingLong.length > 0) && (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div className="premium-card p-4">
+            <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-400">Customers who owe the most</h2>
+            {kpis.topDebtors.length === 0 ? <p className="mt-3 text-sm text-slate-500">No customer owes anything.</p> : (
+              <ul className="mt-2 divide-y divide-slate-100">
+                {kpis.topDebtors.map(debtor => (
+                  <li key={debtor.customerId || debtor.name} className="flex items-center justify-between gap-3 py-2 text-sm">
+                    <div className="min-w-0">
+                      <CustomerLink customerId={debtor.customerId} onNavigate={onNavigate} className="truncate font-semibold text-slate-800">{debtor.name}</CustomerLink>
+                      <div className="text-xs text-slate-400">{debtor.shipmentCount} unpaid shipment{debtor.shipmentCount === 1 ? '' : 's'}</div>
+                    </div>
+                    <div className="shrink-0 text-right font-semibold tabular text-red-700">{formatAmounts(debtor.owed).map(line => <div key={line}>{line}</div>)}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="premium-card p-4">
+            <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-400">Cargo waiting {LONG_WAIT_DAYS}+ days</h2>
+            {kpis.waitingLong.length === 0 ? <p className="mt-3 text-sm text-slate-500">No cargo has been waiting that long.</p> : (
+              <ul className="mt-2 max-h-72 divide-y divide-slate-100 overflow-y-auto">
+                {kpis.waitingLong.slice(0, 20).map(({ shipment, days }) => (
+                  <li key={shipment.id}>
+                    <button type="button" onClick={() => onNavigate('shipment-detail', shipment.id)} className="flex w-full items-center justify-between gap-3 py-2 text-left text-sm hover:bg-slate-50">
+                      <span className="min-w-0">
+                        <span className="block font-mono text-xs font-semibold text-navy-700">{shipment.trackingNumber}</span>
+                        <span className="block truncate text-xs text-slate-500">{STATUS_LABELS[shipment.status]} · {customers.find(c => c.id === shipment.customerId)?.company || shipment.customerNameSnapshot || ''}</span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">{days} days</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Shipment lifecycle counts — each tile opens the independent Shipments module pre-filtered to that status */}
       <div>
@@ -84,6 +129,30 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
           ))}
         </div>
       </div>
+    </div>
+  )
+}
+
+function formatAmounts(amounts: AmountByCurrency): string[] {
+  return (['USD', 'TZS', 'AED'] as Currency[])
+    .filter(currency => (amounts[currency] ?? 0) !== 0)
+    .map(currency => formatAmount(amounts[currency] ?? 0, currency))
+}
+
+function monthLabel(day: string): string {
+  const date = new Date(`${day.slice(0, 7)}-01T00:00:00Z`)
+  return Number.isNaN(date.getTime()) ? 'this month' : date.toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' })
+}
+
+function MoneyCard({ title, amounts, empty, tone }: { title: string; amounts: AmountByCurrency; empty: string; tone: string }) {
+  const lines = formatAmounts(amounts)
+  return (
+    <div className="metric-card p-5">
+      <div className="text-sm font-medium text-slate-700">{title}</div>
+      {lines.length === 0
+        ? <div className="mt-2 text-sm text-slate-400">{empty}</div>
+        : <div className={`mt-1 space-y-0.5 text-xl font-bold tabular ${tone}`}>{lines.map(line => <div key={line}>{line}</div>)}</div>}
+      <div className="mt-1 text-xs text-slate-400">Each currency is shown on its own</div>
     </div>
   )
 }

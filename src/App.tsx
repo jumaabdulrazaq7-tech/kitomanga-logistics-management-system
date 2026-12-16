@@ -9,7 +9,6 @@ import { useShipmentDraftStore } from './store/useShipmentDraftStore'
 import Login from './screens/Login'
 import RequiredPasswordChange from './screens/RequiredPasswordChange'
 import { useLocalStorage } from './lib/useLocalStorage'
-import DocumentsDrawer from './components/DocumentsDrawer'
 import Avatar from './components/Avatar'
 import MyProfileModal from './components/MyProfileModal'
 import { BRAND } from './config/brand.ts'
@@ -17,6 +16,8 @@ import { applyBrandTheme } from './lib/theme'
 import { hasPermission, type PermissionCode } from './lib/permissions'
 import type { ShipmentStatus } from './types'
 
+// The documents drawer pulls in the PDF library, so it loads the first time it is opened.
+const DocumentsDrawer = lazy(() => import('./components/DocumentsDrawer'))
 const Dashboard = lazy(() => import('./screens/Dashboard'))
 const Shipments = lazy(() => import('./screens/Shipments'))
 const CreateShipment = lazy(() => import('./screens/CreateShipment'))
@@ -34,6 +35,7 @@ const Settings = lazy(() => import('./screens/Settings'))
 const AgentConnections = lazy(() => import('./screens/AgentConnections'))
 const StaffRoles = lazy(() => import('./screens/StaffRoles'))
 const FinancialReports = lazy(() => import('./screens/FinancialReports'))
+const ActivityLog = lazy(() => import('./screens/ActivityLog'))
 
 function FolderOpenIcon() {
   return <svg className="size-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" /></svg>
@@ -57,6 +59,7 @@ export type Screen =
   | 'staff'
   | 'settings'
   | 'agents'
+  | 'activity'
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: GridIcon, screen: 'dashboard' as Screen, permission: 'dashboard.view' as PermissionCode },
@@ -72,6 +75,7 @@ const NAV_ITEMS = [
   { id: 'staff', label: 'Staff Management', icon: ShieldIcon, screen: 'staff' as Screen, permission: 'staff.view' as PermissionCode },
   { id: 'settings', label: 'Company Settings', icon: CogIcon, screen: 'settings' as Screen, permission: 'settings.view' as PermissionCode },
   { id: 'agents', label: 'Agents & Approvals', icon: ShieldIcon, screen: 'agents' as Screen, permission: 'payments.view' as PermissionCode },
+  { id: 'activity', label: 'Activity Log', icon: ListIcon, screen: 'activity' as Screen, permission: 'reports.view' as PermissionCode, managersOnly: true },
 ]
 
 const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
@@ -91,6 +95,7 @@ const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
   staff: 'staff.view',
   settings: 'settings.view',
   agents: 'payments.view',
+  activity: 'reports.view',
 }
 
 const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>> = {
@@ -110,6 +115,7 @@ const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>>
   staff: { title: 'Staff Management', eyebrow: 'Team access' },
   settings: { title: 'Company Settings', eyebrow: 'Configuration' },
   agents: { title: 'Agents & Approvals', eyebrow: 'n8n connections' },
+  activity: { title: 'Activity Log', eyebrow: 'Who did what' },
 }
 
 export default function App() {
@@ -124,6 +130,8 @@ export default function App() {
   const [activeItemCode, setActiveItemCode] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-item-code`, undefined)
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(`${BRAND.storagePrefix}-sidebar`, false)
   const [docsOpen, setDocsOpen] = useState(false)
+  const [docsEverOpened, setDocsEverOpened] = useState(false)
+  useEffect(() => { if (docsOpen) setDocsEverOpened(true) }, [docsOpen])
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const [topbarSearch, setTopbarSearch] = useState('')
@@ -156,6 +164,36 @@ export default function App() {
       if (currentUser?.id) useShipmentDraftStore.getState().load(currentUser.id).catch(error => console.error('[App] load drafts failed:', error))
     }
   }, [isAuthenticated, currentUser?.mustChangePassword, currentUser?.id])
+
+  // Keep data fresh when several staff work at once: reload in the background
+  // when the app comes back to the screen (at most once a minute) and every
+  // five minutes while it is open.
+  useEffect(() => {
+    if (!isAuthenticated || currentUser?.mustChangePassword) return
+    let last = Date.now()
+    let running = false
+    const refresh = async (minAgeMs: number) => {
+      if (running || document.visibilityState !== 'visible' || Date.now() - last < minAgeMs) return
+      running = true
+      try {
+        await useAppStore.getState().loadAll({ silent: true })
+        last = Date.now()
+      } catch (error) {
+        console.error('[App] background refresh failed:', error)
+      } finally {
+        running = false
+      }
+    }
+    const onVisible = () => { void refresh(60_000) }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
+    const timer = window.setInterval(() => { void refresh(5 * 60_000) }, 60_000)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onVisible)
+      window.clearInterval(timer)
+    }
+  }, [isAuthenticated, currentUser?.mustChangePassword])
 
   // Reopening the app on Create Shipment from before drafts existed: give the
   // form a draft id so its progress is saved too.
@@ -205,12 +243,12 @@ export default function App() {
     return <AppLoading label="Loading cargo operations" />
   }
 
-  const visibleNav = NAV_ITEMS.filter(item => !item.permission || hasPermission(
+  const visibleNav = NAV_ITEMS.filter(item => (!('managersOnly' in item) || currentUser?.role === 'Admin' || currentUser?.role === 'Manager') && (!item.permission || hasPermission(
     currentUser?.role,
     item.permission,
     currentUser?.permissionsMode,
     currentUser?.permissions,
-  ))
+  )))
   const currentScreenPermission = SCREEN_PERMISSIONS[screen]
   const currentScreenAllowed = !currentScreenPermission || hasPermission(
     currentUser?.role,
@@ -346,12 +384,13 @@ export default function App() {
           {screen === 'settings' && <Settings onNavigate={navigate} />}
           {screen === 'agents' && <AgentConnections />}
           {screen === 'staff' && <StaffRoles onNavigate={navigate} />}
-          {screen === 'reports' && <FinancialReports />}</>}
+          {screen === 'reports' && <FinancialReports />}
+          {screen === 'activity' && <ActivityLog onNavigate={navigate} />}</>}
           </Suspense>
         </main>
       </div>
 
-      <DocumentsDrawer open={docsOpen} onClose={() => setDocsOpen(false)} />
+      {docsEverOpened && <Suspense fallback={null}><DocumentsDrawer open={docsOpen} onClose={() => setDocsOpen(false)} /></Suspense>}
       <MyProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
     </div>
   )

@@ -3,7 +3,7 @@ import toast from 'react-hot-toast'
 import type { Screen } from '../App'
 import CustomerLink from '../components/CustomerLink'
 import { useAppStore } from '../store/useAppStore'
-import { useAuthStore, canAccess } from '../store/useAuthStore'
+import { useAuthStore, canUser } from '../store/useAuthStore'
 import PageHeader from '../components/PageHeader'
 import Modal from '../components/Modal'
 import { StatusBadge } from '../components/StatusBadge'
@@ -26,7 +26,7 @@ const PAGE_SIZE = 50
 export default function Storage({ onNavigate }: Props) {
   const { customers, searchInventory, getInventoryItemDetail, getInventoryLocationSummary, recordItemReturn } = useAppStore()
   const currentUser = useAuthStore(s => s.currentUser)
-  const canManageReturns = canAccess(currentUser?.role, 'inventory')
+  const canManageReturns = canUser(currentUser, 'inventory')
 
   const [search, setSearch] = useState('')
   const [customerId, setCustomerId] = useState('')

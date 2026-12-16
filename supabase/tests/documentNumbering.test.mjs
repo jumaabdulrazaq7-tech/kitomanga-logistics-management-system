@@ -59,6 +59,8 @@ try {
   assert.equal(first.shipment.invoice_number, `KML-INV-${day}-0001`)
   assert.ok(first.shipment.invoice_finalized_at)
   assert.equal(first.shipment.shipment_items.length, 1)
+  // The shipment's date uses the same (company) day as its number, not the UTC day.
+  assert.equal(first.shipment.created_at.replaceAll('-', ''), day)
   pass('shipment and invoice numbers are assigned on the server: KML-SHP/KML-INV-YYYYMMDD-0001')
 
   const sequential = []

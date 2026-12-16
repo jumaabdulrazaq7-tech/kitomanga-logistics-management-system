@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import toast from 'react-hot-toast'
 import type {
   Customer, Shipment, PackingList, PaymentRecord, PaymentRefund,
-  Expense, CompanySettings, ShipmentStatus, StatusEvent,
+  Expense, CompanySettings, StatusEvent,
   PackingBox, PackingAllocation, StatusTransitionInput,
   InventoryFilters, InventoryRow, InventoryItemDetail, InventoryLocationSummary,
   CargoExtraCharge, CargoExtraChargeInput, CreatePaymentInput,
@@ -13,6 +13,8 @@ import {
   generateId, todayDate,
 } from '../lib/autoNumber'
 import { supabase } from '../lib/supabase'
+import { fetchAllRows } from '../lib/fetchAll'
+import { setBusinessTimeZone } from '../lib/businessDate'
 
 // ---------------------------------------------------------------------------
 // Row <-> app-model mapping. Supabase/Postgres columns are snake_case; the
@@ -292,7 +294,8 @@ interface AppState {
   // Load everything from Supabase. Called once after login (see App.tsx) —
   // RLS means anonymous reads return nothing anyway, so there's no point
   // loading before authentication.
-  loadAll: () => Promise<void>
+  /** Reloads everything. `silent` skips the error toast (used by background refreshes). */
+  loadAll: (options?: { silent?: boolean }) => Promise<void>
 
   // Customer CRUD
   addCustomer: (data: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>) => Promise<Customer>
@@ -371,16 +374,18 @@ export const useAppStore = create<AppState>()((set, get) => ({
   expenses: [],
   settings: DEFAULT_SETTINGS,
 
-  loadAll: async () => {
+  loadAll: async (options) => {
+    // Every list is read page by page: Supabase returns at most 1,000 rows per
+    // request, so a single select would silently drop older records.
     const [customers, shipments, packingLists, packingBoxes, packingAllocations, payments, extraCharges, expenses, settingsRes] = await Promise.all([
-      supabase.from('customers').select('*').order('created_at', { ascending: false }),
-      supabase.from('shipments').select('*, shipment_items(*), shipment_status_history(*)').order('created_at', { ascending: false }),
-      supabase.from('packing_lists').select('*').order('created_at', { ascending: false }),
-      supabase.from('packing_boxes').select('*').order('box_number'),
-      supabase.from('packing_list_items').select('*').order('created_at'),
-      supabase.from('payment_records').select('*').order('created_at', { ascending: false }),
-      supabase.from('cargo_extra_charges').select('*').eq('status', 'ACTIVE').order('created_at', { ascending: false }),
-      supabase.from('expenses').select('*').order('created_at', { ascending: false }),
+      fetchAllRows<any>(() => supabase.from('customers').select('*').order('created_at', { ascending: false }).order('id')),
+      fetchAllRows<any>(() => supabase.from('shipments').select('*, shipment_items(*), shipment_status_history(*)').order('created_at', { ascending: false }).order('id')),
+      fetchAllRows<any>(() => supabase.from('packing_lists').select('*').order('created_at', { ascending: false }).order('id')),
+      fetchAllRows<any>(() => supabase.from('packing_boxes').select('*').order('box_number').order('id')),
+      fetchAllRows<any>(() => supabase.from('packing_list_items').select('*').order('created_at').order('id')),
+      fetchAllRows<any>(() => supabase.from('payment_records').select('*').order('created_at', { ascending: false }).order('id')),
+      fetchAllRows<any>(() => supabase.from('cargo_extra_charges').select('*').eq('status', 'ACTIVE').order('created_at', { ascending: false }).order('id')),
+      fetchAllRows<any>(() => supabase.from('expenses').select('*').order('created_at', { ascending: false }).order('id')),
       supabase.from('company_settings').select('*').eq('id', 'default').maybeSingle(),
     ])
     // expenses may legitimately come back empty for a role RLS excludes
@@ -395,7 +400,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (payments.error) { console.error('[useAppStore] load payments failed:', payments.error.message); failedLoads.push('payments') }
     if (extraCharges.error) { console.error('[useAppStore] load cargo extra charges failed:', extraCharges.error.message); failedLoads.push('cargo charges') }
     if (expenses.error) { console.error('[useAppStore] load expenses failed:', expenses.error.message); failedLoads.push('expenses') }
-    if (failedLoads.length > 0) {
+    if (failedLoads.length > 0 && !options?.silent) {
       toast.error(
         `Some data couldn't be loaded (${failedLoads.join(', ')}). Check your connection and try refreshing — contact an admin if this continues.`,
         { duration: 6000 }
@@ -408,6 +413,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (settingsRes.data) {
       settings = mapSettings(settingsRes.data)
     }
+    setBusinessTimeZone(settings.documentNumberTimezone)
 
     set({
       dataLoaded: true,
@@ -913,7 +919,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       ),
     }))
   },
-  dispatchPackingList: async (id, dispatchedBy) => {
+  dispatchPackingList: async (id, _dispatchedBy) => {
     const pl = get().packingLists.find(p => p.id === id)
     if (!pl) return
     throwIfError(await supabase.rpc('dispatch_packing_list_with_status', {
@@ -1221,6 +1227,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (data.termsAndConditions !== undefined) patch.terms_and_conditions = data.termsAndConditions
     throwIfError(await supabase.from('company_settings').update(patch).eq('id', 'default').select().single())
     set(s => ({ settings: { ...s.settings, ...data } }))
+    if (data.documentNumberTimezone !== undefined) setBusinessTimeZone(data.documentNumberTimezone)
   },
 }))
 

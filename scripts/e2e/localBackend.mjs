@@ -112,7 +112,8 @@ export async function createBackend() {
       const order = params.get('order')
       const orderSql = order ? 'order by ' + order.split(',').map(o => { const [c, dir] = o.split('.'); return `t.${ident(c)} ${dir === 'desc' ? 'desc' : 'asc'}` }).join(', ') : ''
       const limit = params.get('limit') ? `limit ${Number(params.get('limit'))}` : ''
-      const rows = await asAdmin(() => q(`select ${selectList(table, params.get('select') ?? '*')} from ${t} t ${where.replace(/"(\w+)"/g, 't."$1"')} ${orderSql} ${limit}`, values))
+      const offset = params.get('offset') ? `offset ${Number(params.get('offset'))}` : ''
+      const rows = await asAdmin(() => q(`select ${selectList(table, params.get('select') ?? '*')} from ${t} t ${where.replace(/"(\w+)"/g, 't."$1"')} ${orderSql} ${limit} ${offset}`, values))
       return single(rows, wantsObject)
     }
     if (method === 'POST') {
