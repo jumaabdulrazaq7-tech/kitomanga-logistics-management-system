@@ -35,9 +35,9 @@ async function fixture(id, sea = false) {
 
 try {
   await sql(`insert into auth.users(id,email) values($1,'admin@test.test'),($2,'manager@test.test'),($3,'staff@test.test')`, [admin, manager, staff])
-  await sql("update public.staff_profiles set role='Admin',must_change_password=false where id=$1", [admin])
-  await sql("update public.staff_profiles set role='Manager',must_change_password=false where id=$1", [manager])
-  await sql("update public.staff_profiles set must_change_password=false where id=$1", [staff])
+  await sql("update public.staff_profiles set role='Admin',must_change_password=false,active=true where id=$1", [admin])
+  await sql("update public.staff_profiles set role='Manager',must_change_password=false,active=true where id=$1", [manager])
+  await sql("update public.staff_profiles set must_change_password=false,active=true where id=$1", [staff])
   await actor(admin)
 
   const item = await fixture('TEST-USD')

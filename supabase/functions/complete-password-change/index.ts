@@ -1,13 +1,14 @@
 import {
   adminClient,
   bearerToken,
-  corsHeaders,
   json,
   passwordError,
+  publicClient,
+  sessionIdFromToken,
+  withCors,
 } from "../_shared/supabase.ts";
 
-Deno.serve(async (request) => {
-  if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+Deno.serve(withCors(async (request) => {
   if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
 
   const token = bearerToken(request);
@@ -24,10 +25,21 @@ Deno.serve(async (request) => {
 
     const { data: profile } = await admin
       .from("staff_profiles")
-      .select("id,active")
+      .select("id,email,active,must_change_password")
       .eq("id", authData.user.id)
       .maybeSingle();
     if (!profile?.active) return json({ error: "Your account is disabled." }, 403);
+
+    // A voluntary change needs the current password, so someone who finds a
+    // signed-in computer cannot lock the owner out. The forced change after an
+    // Admin reset (must_change_password) does not, because the user just
+    // signed in with the temporary password.
+    if (!profile.must_change_password) {
+      const current = typeof body?.currentPassword === "string" ? body.currentPassword : "";
+      if (!current || current.length > 256) return json({ error: "Enter your current password." }, 400);
+      const { error: verifyError } = await publicClient().auth.signInWithPassword({ email: profile.email, password: current });
+      if (verifyError) return json({ error: "Your current password is incorrect." }, 400);
+    }
 
     const { error: passwordUpdateError } = await admin.auth.admin.updateUserById(authData.user.id, {
       password: body.password,
@@ -40,6 +52,12 @@ Deno.serve(async (request) => {
       .eq("id", authData.user.id);
     if (profileUpdateError) return json({ error: "Password changed, but account access could not be restored. Contact an Admin." }, 500);
 
+    // Sign out every other device; this one keeps its session.
+    await admin.rpc("revoke_staff_sessions", {
+      p_user: authData.user.id,
+      p_keep_session: sessionIdFromToken(token),
+    });
+
     await admin.from("staff_management_audit").insert({
       action: "PASSWORD_CHANGED",
       target_staff_id: authData.user.id,
@@ -50,4 +68,4 @@ Deno.serve(async (request) => {
   } catch {
     return json({ error: "Password could not be changed." }, 500);
   }
-});
+}));

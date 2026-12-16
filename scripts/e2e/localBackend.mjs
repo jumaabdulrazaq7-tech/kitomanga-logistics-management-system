@@ -22,7 +22,7 @@ export async function createBackend() {
 
   // ---- synthetic seed data (no real customers, prices or company details) ----
   await q(`insert into auth.users(id,email) values($1,$2)`, [ADMIN_ID, ADMIN_EMAIL])
-  await q(`update public.staff_profiles set role='Admin', name='Demo Administrator', initials='DA', must_change_password=false where id=$1`, [ADMIN_ID])
+  await q(`update public.staff_profiles set role='Admin', name='Demo Administrator', initials='DA', must_change_password=false, active=true where id=$1`, [ADMIN_ID])
   await q(`insert into public.shipping_rates(shipping_method,pricing_unit,rate,currency,effective_from,is_active,updated_by)
            values('Air Cargo','KG',10,'USD',current_date,true,$1),('Sea Cargo','CBM',300,'USD',current_date,true,$1)`, [ADMIN_ID]).catch(e => console.warn('[seed] rates:', e.message))
   await q(`insert into public.exchange_rates(rate_date,base_currency,usd_to_tzs,usd_to_aed,source,updated_by)

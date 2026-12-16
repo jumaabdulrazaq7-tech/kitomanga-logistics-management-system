@@ -24,7 +24,7 @@ const save = (id, step, label, form) => sql(
 try {
   for (const [id, email] of [[alice, 'alice@example.test'], [bob, 'bob@example.test']]) {
     await sql('insert into auth.users(id,email) values($1,$2)', [id, email])
-    await sql("update public.staff_profiles set role='Operations Staff',must_change_password=false where id=$1", [id])
+    await sql("update public.staff_profiles set role='Operations Staff',must_change_password=false,active=true where id=$1", [id])
   }
   const countersBefore = await sql('select * from public.document_number_counters order by 1, 2')
 

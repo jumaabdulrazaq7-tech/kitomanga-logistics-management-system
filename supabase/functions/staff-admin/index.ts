@@ -1,13 +1,13 @@
 import {
   adminClient,
   bearerToken,
-  corsHeaders,
   json,
   normalizeEmail,
   normalizeUsername,
   passwordError,
   validRole,
   validUsername,
+  withCors,
 } from "../_shared/supabase.ts";
 
 type AdminContext = {
@@ -53,8 +53,7 @@ function cleanPhone(value: unknown): string {
   return typeof value === "string" ? value.trim().slice(0, 40) : "";
 }
 
-Deno.serve(async (request) => {
-  if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+Deno.serve(withCors(async (request) => {
   if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
 
   try {
@@ -217,6 +216,9 @@ Deno.serve(async (request) => {
       if (validationError) return json({ error: validationError }, 400);
       const { error: resetError } = await admin.auth.admin.updateUserById(targetId, { password: body.password });
       if (resetError) return json({ error: "Password could not be reset." }, 400);
+      // A reset usually means the password may be known to someone else:
+      // sign the account out on every device.
+      await admin.rpc("revoke_staff_sessions", { p_user: targetId });
       await admin.from("staff_profiles").update({
         must_change_password: body.mustChangePassword !== false,
         updated_at: new Date().toISOString(),
@@ -262,6 +264,7 @@ Deno.serve(async (request) => {
           await admin.from("staff_profiles").update({ active: true, disabled_at: null }).eq("id", targetId);
           return json({ error: "Auth account could not be disabled." }, 500);
         }
+        await admin.rpc("revoke_staff_sessions", { p_user: targetId });
       }
 
       await admin.from("staff_management_audit").insert({
@@ -276,4 +279,4 @@ Deno.serve(async (request) => {
   } catch {
     return json({ error: "The staff request could not be completed." }, 500);
   }
-});
+}));
