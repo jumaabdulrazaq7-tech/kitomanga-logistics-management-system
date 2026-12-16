@@ -5,6 +5,7 @@ import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import TypedConfirmDialog from '../components/TypedConfirmDialog'
 import PageHeader from '../components/PageHeader'
+import CustomerLink from '../components/CustomerLink'
 import { TANZANIA_CITIES } from '../types'
 import type { Customer } from '../types'
 import toast from 'react-hot-toast'
@@ -166,17 +167,17 @@ export default function Customers({ onNavigate }: Props) {
                 return (
                 <tr key={c.id} className={`hover:bg-slate-50 transition-colors ${c.archivedAt ? 'opacity-60' : ''}`}>
                   <td className="px-5 py-3.5">
-                    <div className="font-semibold text-slate-800">{c.company}{c.archivedAt && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600" title={c.archivedReason}>ARCHIVED</span>}</div>{c.customerCode && <div className="mt-0.5 font-mono text-[11px] font-semibold text-navy-700">{c.customerCode}</div>}
+                    <div className="font-semibold text-slate-800"><CustomerLink customerId={c.id} onNavigate={onNavigate}>{c.company || c.name}</CustomerLink>{c.archivedAt && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600" title={c.archivedReason}>ARCHIVED</span>}</div>{c.customerCode && <div className="mt-0.5 font-mono text-[11px] font-semibold text-navy-700">{c.customerCode}</div>}
                     <div className="text-xs text-slate-400 mt-0.5">{c.address}</div>
                   </td>
                   <td className="px-4 py-3.5">
-                    <div className="text-slate-700">{c.name}</div>
+                    <div className="text-slate-700"><CustomerLink customerId={c.id} onNavigate={onNavigate}>{c.name}</CustomerLink></div>
                     <div className="text-xs text-slate-400">{c.email}</div>
                   </td>
                   <td className="px-4 py-3.5 text-slate-600">{c.city}</td>
                   <td className="px-4 py-3.5 font-mono text-xs text-slate-600">{c.phone}</td>
                   <td className="px-4 py-3.5 text-center">
-                    <button onClick={() => onNavigate('dashboard')} className="inline-flex items-center justify-center size-7 rounded-full bg-slate-100 text-slate-700 text-xs font-bold hover:bg-navy-100 transition-colors">
+                    <button onClick={() => onNavigate('customer-detail', c.id)} title="Open customer profile" className="inline-flex items-center justify-center size-7 rounded-full bg-slate-100 text-slate-700 text-xs font-bold hover:bg-navy-100 transition-colors">
                       {shipmentCountFor(c.id)}
                     </button>
                   </td>
@@ -214,7 +215,7 @@ export default function Customers({ onNavigate }: Props) {
             const hasShipments = shipmentCountFor(customer.id) > 0
             return (
             <article key={customer.id} className={`mobile-data-card m-3 p-4 ${customer.archivedAt ? 'opacity-60' : ''}`}>
-              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate font-bold text-slate-900">{customer.company}{customer.archivedAt && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600" title={customer.archivedReason}>ARCHIVED</span>}</h2>{customer.customerCode && <p className="mt-0.5 font-mono text-[11px] font-semibold text-navy-700">{customer.customerCode}</p>}<p className="mt-0.5 text-sm text-slate-600">{customer.name}</p><a href={`tel:${customer.phone}`} className="mt-1 block min-h-11 py-2 font-mono text-sm text-navy-700">{customer.phone}</a></div><span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">{shipmentCountFor(customer.id)} shipments</span></div>
+              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate font-bold text-slate-900"><CustomerLink customerId={customer.id} onNavigate={onNavigate} className="min-h-11">{customer.company || customer.name}</CustomerLink>{customer.archivedAt && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600" title={customer.archivedReason}>ARCHIVED</span>}</h2>{customer.customerCode && <p className="mt-0.5 font-mono text-[11px] font-semibold text-navy-700">{customer.customerCode}</p>}<p className="mt-0.5 text-sm text-slate-600">{customer.name}</p><a href={`tel:${customer.phone}`} className="mt-1 block min-h-11 py-2 font-mono text-sm text-navy-700">{customer.phone}</a></div><button onClick={() => onNavigate('customer-detail', customer.id)} className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">{shipmentCountFor(customer.id)} shipments</button></div>
               <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500"><span>{customer.city}</span><span className="truncate">{customer.email}</span></div>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <button onClick={() => openEdit(customer)} className="secondary-button min-h-11">Edit</button>

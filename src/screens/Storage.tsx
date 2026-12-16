@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
+import CustomerLink from '../components/CustomerLink'
 import { useAppStore } from '../store/useAppStore'
 import { useAuthStore, canAccess } from '../store/useAuthStore'
 import PageHeader from '../components/PageHeader'
@@ -217,7 +218,7 @@ export default function Storage({ onNavigate }: Props) {
                 const remaining = Math.max(0, row.totalQuantity - row.packedQuantity)
                 return (
                   <tr key={row.shipmentItemId} className="cursor-pointer hover:bg-slate-50 transition-colors" onClick={() => openDetail(row)}>
-                    <td className="px-5 py-3.5 text-slate-700">{row.customerName}</td>
+                    <td className="px-5 py-3.5 text-slate-700"><CustomerLink customerId={row.customerId} onNavigate={onNavigate}>{row.customerName}</CustomerLink></td>
                     <td className="px-4 py-3.5">
                       <button onClick={e => { e.stopPropagation(); onNavigate('shipment-detail', row.shipmentId) }} className="font-mono text-xs font-semibold text-navy-700 hover:underline">
                         {row.trackingNumber}

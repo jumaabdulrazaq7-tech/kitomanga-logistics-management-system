@@ -108,6 +108,24 @@ try {
     await shot(page, '05-customers')
   })
 
+  await step('clicking a customer name opens their profile with shipments, money owed and documents', async () => {
+    await page.locator('main table').getByTitle('Open customer profile').filter({ hasText: 'Demo Customer One' }).first().click()
+    await page.getByText('Amount owed').waitFor()
+    const text = await page.locator('main').innerText()
+    if (!/KML-CUS-0001/.test(text)) throw new Error('customer number not on profile')
+    if (!/KML-SHP-\d{8}-0001/.test(text)) throw new Error('customer shipment not listed')
+    await shot(page, '05b-customer-profile')
+    await page.getByRole('button', { name: /^Documents/ }).last().click()
+    await page.locator('main').getByText('Invoice', { exact: true }).first().waitFor()
+    await page.waitForTimeout(300)
+    await shot(page, '05c-customer-documents')
+    await page.getByRole('button', { name: /^Payments/ }).last().click()
+    await page.locator('main').getByText(/KML-RCP-\d{8}-0001/).first().waitFor()
+    await page.waitForTimeout(300)
+    await shot(page, '05d-customer-payments')
+    await nav('Customers')
+  })
+
   await step('new customer can be registered and gets the next KML-CUS number', async () => {
     await page.getByRole('button', { name: /add customer|new customer/i }).first().click()
     const dialog = page.getByRole('dialog')

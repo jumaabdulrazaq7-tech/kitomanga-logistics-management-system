@@ -11,6 +11,7 @@ import { printPaymentReceipt } from '../lib/pdf'
 import { shipmentFinancialSummary } from '../lib/accounting'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
+import CustomerLink from '../components/CustomerLink'
 
 interface Props { onNavigate: (s: Screen, id?: string) => void }
 
@@ -185,7 +186,7 @@ export default function Payments({ onNavigate }: Props) {
                         : <span className="font-mono text-xs text-slate-400" title="Shipment deleted — financial record retained">{p.shipmentTrackingSnapshot || '—'}</span>}
                     </td>
                     <td className="px-4 py-3.5">
-                      <div className="font-medium text-slate-800 truncate max-w-[160px]">{c?.company || (!s ? 'Shipment deleted' : '—')}</div>
+                      <div className="font-medium text-slate-800 truncate max-w-[160px]"><CustomerLink customerId={c?.id} onNavigate={onNavigate}>{c?.company || c?.name || (!s ? 'Shipment deleted' : '—')}</CustomerLink></div>
                     </td>
                     <td className="px-4 py-3.5 text-slate-600 text-xs">{p.method}</td>
                     <td className="px-4 py-3.5 text-right"><span className="font-semibold tabular text-emerald-700">{formatAmount(p.amount, p.currency)}</span></td>
@@ -209,7 +210,7 @@ export default function Payments({ onNavigate }: Props) {
             const shipment = getShipment(payment.shipmentId)
             const customer = shipment ? getCustomer(shipment.customerId) : null
             const paymentStatus = shipment ? financialSummary(shipment).paymentStatus : null
-            return <article key={payment.id} className="p-4"><div className="flex items-start justify-between gap-3"><div><div className="font-mono text-sm font-bold text-navy-700">{payment.receiptNumber}</div>{shipment ? <button onClick={() => onNavigate('shipment-detail', shipment.id)} className="mt-1 min-h-11 py-2 text-left font-mono text-xs font-semibold text-navy-700">{shipment.trackingNumber}</button> : <div className="mt-1 py-2 font-mono text-xs text-slate-400">{payment.shipmentTrackingSnapshot || '—'}</div>}</div>{paymentStatus && <PaymentBadge status={paymentStatus} />}</div><div className="mt-2 font-semibold text-slate-900">{customer?.company || customer?.name || (!shipment ? 'Shipment deleted' : '—')}</div><dl className="mt-3 grid grid-cols-2 gap-3 text-xs"><div><dt className="text-slate-400">Method / Date</dt><dd className="mt-1 text-slate-700">{payment.method} · {payment.date}</dd></div><div className="text-right"><dt className="text-slate-400">Amount</dt><dd className="mt-1 font-bold text-emerald-700">{formatAmount(payment.amount, payment.currency)}</dd></div></dl><div className="mt-3 grid grid-cols-2 gap-2"><button onClick={() => shipment && customer && printPaymentReceipt(payment, shipment, customer, settings, getPaymentsForShipment(shipment.id), getExtraChargesForShipment(shipment.id))} className="secondary-button min-h-11">Print Receipt</button><button onClick={() => setDeleteTarget(payment.id)} className="min-h-11 rounded-lg border border-red-200 text-sm font-semibold text-red-600">Delete</button></div></article>
+            return <article key={payment.id} className="p-4"><div className="flex items-start justify-between gap-3"><div><div className="font-mono text-sm font-bold text-navy-700">{payment.receiptNumber}</div>{shipment ? <button onClick={() => onNavigate('shipment-detail', shipment.id)} className="mt-1 min-h-11 py-2 text-left font-mono text-xs font-semibold text-navy-700">{shipment.trackingNumber}</button> : <div className="mt-1 py-2 font-mono text-xs text-slate-400">{payment.shipmentTrackingSnapshot || '—'}</div>}</div>{paymentStatus && <PaymentBadge status={paymentStatus} />}</div><div className="mt-2 font-semibold text-slate-900"><CustomerLink customerId={customer?.id} onNavigate={onNavigate} className="min-h-11">{customer?.company || customer?.name || (!shipment ? 'Shipment deleted' : '—')}</CustomerLink></div><dl className="mt-3 grid grid-cols-2 gap-3 text-xs"><div><dt className="text-slate-400">Method / Date</dt><dd className="mt-1 text-slate-700">{payment.method} · {payment.date}</dd></div><div className="text-right"><dt className="text-slate-400">Amount</dt><dd className="mt-1 font-bold text-emerald-700">{formatAmount(payment.amount, payment.currency)}</dd></div></dl><div className="mt-3 grid grid-cols-2 gap-2"><button onClick={() => shipment && customer && printPaymentReceipt(payment, shipment, customer, settings, getPaymentsForShipment(shipment.id), getExtraChargesForShipment(shipment.id))} className="secondary-button min-h-11">Print Receipt</button><button onClick={() => setDeleteTarget(payment.id)} className="min-h-11 rounded-lg border border-red-200 text-sm font-semibold text-red-600">Delete</button></div></article>
           })}
         </div>
       </div>

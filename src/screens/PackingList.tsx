@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
+import CustomerLink from '../components/CustomerLink'
 import ConfirmDialog from '../components/ConfirmDialog'
 import ItemQrScanner from '../components/ItemQrScanner'
 import Modal from '../components/Modal'
@@ -241,7 +242,7 @@ export default function PackingList({ onNavigate }: Props) {
               <tbody className="divide-y divide-slate-100">
                 {availableItems.map(entry => (
                   <tr key={entry.item.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2 text-slate-700">{entry.customer?.company || entry.customer?.name || entry.shipment.customerNameSnapshot || '—'}</td>
+                    <td className="px-4 py-2 text-slate-700"><CustomerLink customerId={entry.customer?.id} onNavigate={onNavigate}>{entry.customer?.company || entry.customer?.name || entry.shipment.customerNameSnapshot || '—'}</CustomerLink></td>
                     <td className="px-4 py-2 font-mono text-xs text-slate-500">{entry.shipment.trackingNumber}</td>
                     <td className="px-4 py-2"><div className="font-medium text-slate-800">{entry.item.description}</div><div className="font-mono text-[10px] text-navy-700">{entry.item.itemCode}</div></td>
                     <td className="px-4 py-2 text-right text-slate-600">{formatPackingQuantity(entry.item.quantity)} {entry.item.unit}</td>

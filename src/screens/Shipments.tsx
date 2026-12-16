@@ -7,6 +7,7 @@ import { formatAmount, STATUS_LABELS, STATUS_ORDER } from '../types'
 import type { PackingAllocation, PackingList, Shipment, ShipmentStatus } from '../types'
 import { StatusBadge } from '../components/StatusBadge'
 import type { Screen } from '../App'
+import CustomerLink from '../components/CustomerLink'
 
 interface Props {
   onNavigate: (screen: Screen, id?: string) => void
@@ -106,7 +107,7 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
                   <tr key={s.id} className="hover:bg-slate-50 transition-colors cursor-pointer group" onClick={() => onNavigate('shipment-detail', s.id)}>
                     <td className="px-5 py-3.5"><span className="font-mono text-xs font-medium text-navy-700">{s.trackingNumber}</span></td>
                     <td className="px-4 py-3.5">
-                      <div className="font-medium text-slate-800 truncate max-w-[160px]">{customer?.company || 'Unknown'}</div>
+                      <div className="font-medium text-slate-800 truncate max-w-[160px]"><CustomerLink customerId={customer?.id} onNavigate={onNavigate}>{customer?.company || customer?.name || s.customerNameSnapshot || 'Unknown'}</CustomerLink></div>
                     </td>
                     <td className="px-4 py-3.5"><div className="text-slate-700 text-xs font-semibold">{s.shipmentType}</div><div className="text-slate-400 text-xs">{s.items.length || 1} item type(s) / {s.pcs} units</div>{packing && <PackingBadge packing={packing} />}</td>
                     <td className="px-4 py-3.5 text-right tabular">
