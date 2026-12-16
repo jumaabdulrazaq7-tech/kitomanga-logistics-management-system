@@ -30,7 +30,7 @@ const create = async (body, cargo) =>
 
 try {
   await sql("insert into auth.users(id,email) values($1,'admin@example.test')", [admin])
-  await sql("update public.staff_profiles set role='Admin',must_change_password=false where id=$1", [admin])
+  await sql("update public.staff_profiles set role='Admin',must_change_password=false,active=true where id=$1", [admin])
   await sql("select set_config('request.jwt.claim.sub', $1, false)", [admin])
   await db.exec('set role authenticated')
 

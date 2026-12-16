@@ -1,13 +1,50 @@
 import { createClient } from "npm:@supabase/supabase-js@2.112.2";
 
-// Set ALLOWED_ORIGIN (e.g. https://app.example.com) as an Edge Function secret
-// to restrict browser calls to the deployed app. "*" is only the fallback.
-export const corsHeaders = {
-  "Access-Control-Allow-Origin": Deno.env.get("ALLOWED_ORIGIN") || "*",
+// Set ALLOWED_ORIGIN as an Edge Function secret to restrict browser calls to
+// the deployed app. It may list several origins separated by commas, e.g.
+// "https://app.example.com,https://example.vercel.app". "*" is only the
+// fallback when the secret is unset.
+const allowedOrigins = (Deno.env.get("ALLOWED_ORIGIN") || "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+export const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": allowedOrigins[0] || "*",
   "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+
+/** CORS headers for this request: echoes the caller's origin only when it is allowed. */
+export function corsFor(request: Request): Record<string, string> {
+  if (!allowedOrigins.length) return corsHeaders;
+  const origin = (request.headers.get("Origin") || "").replace(/\/+$/, "");
+  return { ...corsHeaders, "Access-Control-Allow-Origin": allowedOrigins.includes(origin) ? origin : allowedOrigins[0] };
+}
+
+/** Wraps a handler so every response (including errors) carries per-request CORS headers. */
+export function withCors(handler: (request: Request) => Promise<Response>) {
+  return async (request: Request): Promise<Response> => {
+    const cors = corsFor(request);
+    if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
+    const response = await handler(request);
+    for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
+    return response;
+  };
+}
+
+/** The session id (`session_id` claim) of an already-verified access token. */
+export function sessionIdFromToken(token: string): string | null {
+  try {
+    const payload = token.split(".")[1] ?? "";
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    const sessionId = JSON.parse(json)?.session_id;
+    return typeof sessionId === "string" ? sessionId : null;
+  } catch {
+    return null;
+  }
+}
 
 function envKey(collectionName: string, legacyName: string): string {
   const collection = Deno.env.get(collectionName);

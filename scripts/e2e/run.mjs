@@ -22,6 +22,13 @@ const outDir = process.env.E2E_OUT || path.join(root, 'test-results/e2e')
 fs.mkdirSync(outDir, { recursive: true })
 const BACKEND = 'https://kml-backend.test'
 const PORT = 4179
+// Serve pages with the production Content-Security-Policy from vercel.json
+// (Supabase origins pointed at the fake backend) so a CSP that would break
+// the live app fails this run.
+const vercelHeaders = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8')).headers
+const productionCsp = vercelHeaders.flatMap(rule => rule.headers).find(h => h.key === 'Content-Security-Policy')?.value ?? ''
+const CSP = productionCsp.replaceAll('https://*.supabase.co', BACKEND).replaceAll('wss://*.supabase.co', BACKEND.replace('https:', 'wss:'))
+if (!CSP.includes("default-src")) throw new Error('vercel.json has no Content-Security-Policy header')
 
 execSync('pnpm exec vite build --outDir dist-e2e --emptyOutDir', {
   cwd: root, stdio: 'inherit',
@@ -48,6 +55,11 @@ async function newPage(viewport) {
     const req = route.request()
     const res = await backend.handle(req.method(), req.url(), req.headers(), req.postData())
     await route.fulfill({ status: res.status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'content-range': '0-0/*' }, body: res.body === null ? '' : JSON.stringify(res.body) })
+  })
+  await page.route(`http://localhost:${PORT}/**`, async route => {
+    if (route.request().resourceType() !== 'document') return route.continue()
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': CSP } })
   })
   // Google Fonts may be unreachable in CI; don't let it block rendering.
   await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
@@ -335,6 +347,8 @@ try {
 // The 401 comes from the deliberate wrong-password check.
 const relevantErrors = consoleErrors.filter(e => !/fonts\.googleapis|favicon|Failed to load resource.*(404|401)/.test(e))
 fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify({ results, consoleErrors: relevantErrors }, null, 2))
+const cspViolations = relevantErrors.filter(e => /Content Security Policy/i.test(e))
+record('no Content-Security-Policy violations', cspViolations.length === 0, cspViolations[0] ?? '')
 const failed = results.filter(r => !r.ok)
 console.log(`\n${results.length - failed.length}/${results.length} browser checks passed; ${relevantErrors.length} console errors`)
 if (relevantErrors.length) console.log(relevantErrors.slice(0, 10).join('\n'))

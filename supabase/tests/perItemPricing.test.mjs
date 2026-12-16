@@ -41,7 +41,7 @@ const located = async (location = null) =>
 
 try {
   await sql("insert into auth.users(id,email) values($1,'admin@example.test')", [admin])
-  await sql("update public.staff_profiles set role='Admin',must_change_password=false where id=$1", [admin])
+  await sql("update public.staff_profiles set role='Admin',must_change_password=false,active=true where id=$1", [admin])
   await as(admin)
 
   const created = await create()

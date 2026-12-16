@@ -38,8 +38,8 @@ const seq = n => String(n).padStart(4, '0')
 
 try {
   await sql(`insert into auth.users(id,email) values($1,'admin@example.test'),($2,'staff@example.test')`, [admin, staff])
-  await sql("update public.staff_profiles set role='Admin',must_change_password=false where id=$1", [admin])
-  await sql("update public.staff_profiles set must_change_password=false where id=$1", [staff])
+  await sql("update public.staff_profiles set role='Admin',must_change_password=false,active=true where id=$1", [admin])
+  await sql("update public.staff_profiles set must_change_password=false,active=true where id=$1", [staff])
 
   const settings = (await sql("select * from public.company_settings where id='default'"))[0]
   assert.equal(settings.company_name, 'KITOMANGA LOGISTICS')
