@@ -1,0 +1,355 @@
+import { useMemo, useState } from 'react'
+import toast from 'react-hot-toast'
+import { useAppStore } from '../store/useAppStore'
+import { useAuthStore } from '../store/useAuthStore'
+import { hasPermission } from '../lib/permissions'
+import { customerAccountSummary, isCountedPayment, isCustomerPayment } from '../lib/customerAccount'
+import { generateInvoicePDF, printPackingList, printPaymentReceipt, printShippingLabel } from '../lib/pdf'
+import { CARGO_EXTRA_CHARGE_LABELS, formatAmount } from '../types'
+import type { Currency, Customer, PaymentRecord } from '../types'
+import { PaymentBadge, StatusBadge } from '../components/StatusBadge'
+import PDFViewer from '../components/PDFViewer'
+import type { Screen } from '../App'
+
+interface Props { customerId: string; onNavigate: (s: Screen, id?: string) => void }
+
+type Tab = 'shipments' | 'payments' | 'documents' | 'charges'
+type DocKind = 'invoice' | 'receipt' | 'label' | 'packing-list'
+
+interface DocRow {
+  key: string
+  kind: DocKind
+  number: string
+  detail: string
+  date: string
+  amount?: string
+  shipmentId?: string
+  paymentId?: string
+  packingListId?: string
+}
+
+const DOC_LABELS: Record<DocKind, string> = { invoice: 'Invoice', receipt: 'Receipt', label: 'Shipping Label', 'packing-list': 'Packing List' }
+const DOC_COLORS: Record<DocKind, string> = {
+  invoice: 'bg-navy-100 text-navy-700',
+  receipt: 'bg-emerald-100 text-emerald-700',
+  label: 'bg-amber-100 text-amber-700',
+  'packing-list': 'bg-violet-100 text-violet-700',
+}
+const CURRENCY_ORDER: Currency[] = ['USD', 'TZS', 'AED']
+
+export default function CustomerProfile({ customerId, onNavigate }: Props) {
+  const customer = useAppStore(state => state.customers.find(candidate => candidate.id === customerId))
+  if (!customer) {
+    return (
+      <div className="app-page flex items-center justify-center">
+        <div className="premium-card max-w-sm p-6 text-center">
+          <h1 className="font-semibold text-slate-800">Customer not found</h1>
+          <p className="mt-1 text-sm text-slate-500">It may have been deleted.</p>
+          <button onClick={() => onNavigate('customers')} className="primary-button mt-4">Back to Customers</button>
+        </div>
+      </div>
+    )
+  }
+  return <CustomerProfileContent key={customer.id} customer={customer} onNavigate={onNavigate} />
+}
+
+function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; onNavigate: Props['onNavigate'] }) {
+  const { shipments, payments, extraCharges, packingLists, packingBoxes, packingAllocations, customers, settings, getPaymentsForShipment, getExtraChargesForShipment } = useAppStore()
+  const currentUser = useAuthStore(s => s.currentUser)
+  const can = (code: Parameters<typeof hasPermission>[1]) => hasPermission(currentUser?.role, code, currentUser?.permissionsMode, currentUser?.permissions)
+  const canSeePayments = can('payments.view')
+
+  const [tab, setTab] = useState<Tab>('shipments')
+  const [loadingDoc, setLoadingDoc] = useState<string | null>(null)
+  const [viewer, setViewer] = useState<{ url: string; title: string; download: () => void } | null>(null)
+
+  const summary = useMemo(() => customerAccountSummary(customer.id, shipments, payments, extraCharges), [customer.id, shipments, payments, extraCharges])
+  const shipmentIds = useMemo(() => new Set(summary.rows.map(row => row.shipment.id)), [summary.rows])
+  const shipmentById = useMemo(() => new Map(summary.rows.map(row => [row.shipment.id, row.shipment])), [summary.rows])
+
+  const customerPayments = useMemo(() => payments
+    .filter(payment => isCustomerPayment(payment, shipmentIds))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), [payments, shipmentIds])
+
+  const customerCharges = useMemo(() => extraCharges
+    .filter(charge => shipmentIds.has(charge.shipmentId) && charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer')
+    .sort((a, b) => b.chargeDate.localeCompare(a.chargeDate)), [extraCharges, shipmentIds])
+
+  const customerPackingLists = useMemo(() => packingLists.filter(list => list.shipmentIds.some(id => shipmentIds.has(id))), [packingLists, shipmentIds])
+
+  const documents = useMemo((): DocRow[] => {
+    const rows: DocRow[] = []
+    for (const { shipment, financial, currency, voided } of summary.rows) {
+      rows.push({ key: `inv-${shipment.id}`, kind: 'invoice', number: shipment.invoiceNumber || shipment.trackingNumber, detail: `${shipment.trackingNumber}${voided ? ' · VOIDED' : ''}`, date: shipment.createdAt, amount: formatAmount(financial.totalDue, currency), shipmentId: shipment.id })
+      rows.push({ key: `lbl-${shipment.id}`, kind: 'label', number: `LBL-${shipment.trackingNumber}`, detail: shipment.description, date: shipment.createdAt, shipmentId: shipment.id })
+    }
+    if (canSeePayments) {
+      for (const payment of customerPayments) {
+        if (!payment.shipmentId) continue
+        rows.push({ key: `rct-${payment.id}`, kind: 'receipt', number: payment.receiptNumber, detail: `${shipmentById.get(payment.shipmentId)?.trackingNumber ?? ''} · ${payment.method}`, date: payment.date, amount: formatAmount(payment.amount, payment.currency), shipmentId: payment.shipmentId, paymentId: payment.id })
+      }
+    }
+    for (const list of customerPackingLists) {
+      const own = list.shipmentIds.filter(id => shipmentIds.has(id)).length
+      rows.push({ key: `pl-${list.id}`, kind: 'packing-list', number: list.listId, detail: `${list.status} · ${own} of ${list.shipmentIds.length} shipments are this customer's`, date: list.createdAt, packingListId: list.id })
+    }
+    return rows.sort((a, b) => b.date.localeCompare(a.date))
+  }, [summary.rows, customerPayments, customerPackingLists, shipmentById, shipmentIds, canSeePayments])
+
+  async function resolveDoc(doc: DocRow): Promise<{ url: string; download: () => void } | null> {
+    const shipment = doc.shipmentId ? shipmentById.get(doc.shipmentId) : undefined
+    if (doc.kind === 'invoice' && shipment) {
+      const shipmentPayments = getPaymentsForShipment(shipment.id)
+      const charges = getExtraChargesForShipment(shipment.id)
+      const url = await generateInvoicePDF(shipment, customer, shipmentPayments, settings, charges, 'view')
+      return { url, download: () => { generateInvoicePDF(shipment, customer, shipmentPayments, settings, charges, 'download') } }
+    }
+    if (doc.kind === 'receipt' && shipment && doc.paymentId) {
+      const payment = payments.find(candidate => candidate.id === doc.paymentId)
+      if (!payment) return null
+      const shipmentPayments = getPaymentsForShipment(shipment.id)
+      const charges = getExtraChargesForShipment(shipment.id)
+      const url = await printPaymentReceipt(payment, shipment, customer, settings, shipmentPayments, charges, 'view')
+      return { url, download: () => { printPaymentReceipt(payment, shipment, customer, settings, shipmentPayments, charges, 'download') } }
+    }
+    if (doc.kind === 'label' && shipment) {
+      const url = await printShippingLabel(shipment, customer, settings, 'view')
+      return { url, download: () => { printShippingLabel(shipment, customer, settings, 'download') } }
+    }
+    if (doc.kind === 'packing-list' && doc.packingListId) {
+      const list = packingLists.find(candidate => candidate.id === doc.packingListId)
+      if (!list) return null
+      const listShipments = shipments.filter(candidate => list.shipmentIds.includes(candidate.id))
+      const boxes = packingBoxes.filter(box => box.packingListId === list.id)
+      const url = await printPackingList(list, listShipments, boxes, packingAllocations, customers, settings, 'view')
+      return { url, download: () => { printPackingList(list, listShipments, boxes, packingAllocations, customers, settings, 'download') } }
+    }
+    return null
+  }
+
+  async function openDoc(doc: DocRow) {
+    setLoadingDoc(doc.key)
+    try {
+      const result = await resolveDoc(doc)
+      if (result) setViewer({ url: result.url, title: `${DOC_LABELS[doc.kind]} — ${doc.number}`, download: result.download })
+    } catch {
+      toast.error('Failed to generate document')
+    } finally {
+      setLoadingDoc(null)
+    }
+  }
+
+  const currencies = CURRENCY_ORDER.filter(currency => summary.byCurrency[currency])
+  const totalOutstanding = currencies.filter(currency => (summary.byCurrency[currency]?.outstanding ?? 0) > 0)
+  const displayName = customer.company || customer.name
+  const lastActivity = [summary.lastShipmentAt?.slice(0, 10), summary.lastPaymentAt].filter(Boolean).sort().at(-1)
+
+  const tabs: Array<{ key: Tab; label: string; count: number; show: boolean }> = [
+    { key: 'shipments', label: 'Shipments', count: summary.shipmentCount, show: true },
+    { key: 'payments', label: 'Payments', count: customerPayments.length, show: canSeePayments },
+    { key: 'documents', label: 'Documents', count: documents.length, show: true },
+    { key: 'charges', label: 'Extra Charges', count: customerCharges.length, show: true },
+  ]
+
+  return (
+    <div className="app-page">
+      <button onClick={() => onNavigate('customers')} className="mb-4 inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-800">
+        <BackIcon /> Customers
+      </button>
+
+      {/* Identity */}
+      <section className="premium-card mb-5 p-5">
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl text-lg font-extrabold text-white" style={{ backgroundColor: 'var(--kml-primary)' }}>
+            {initialsOf(displayName)}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold text-slate-900">{displayName}</h1>
+              {customer.customerCode && <span className="rounded-md bg-navy-50 px-2 py-0.5 font-mono text-xs font-bold text-navy-700">{customer.customerCode}</span>}
+              {customer.archivedAt && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600" title={customer.archivedReason}>ARCHIVED</span>}
+            </div>
+            {customer.company && customer.name && customer.company !== customer.name && <p className="mt-0.5 text-sm text-slate-600">Contact: {customer.name}</p>}
+            <div className="mt-3 grid gap-x-6 gap-y-1.5 text-sm text-slate-600 sm:grid-cols-2 lg:grid-cols-3">
+              {customer.phone && <a href={`tel:${customer.phone}`} className="font-mono text-navy-700 hover:underline">{customer.phone}</a>}
+              {customer.email && <a href={`mailto:${customer.email}`} className="truncate text-navy-700 hover:underline">{customer.email}</a>}
+              {(customer.city?.trim() || customer.address?.trim()) && <span>{[customer.address, customer.city].map(part => part?.trim()).filter(Boolean).join(', ')}</span>}
+              <span className="text-slate-400">Customer since {customer.createdAt.slice(0, 10)}</span>
+              {lastActivity && <span className="text-slate-400">Last activity {lastActivity}</span>}
+            </div>
+            {customer.notes && <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{customer.notes}</p>}
+          </div>
+        </div>
+      </section>
+
+      {/* Money and cargo at a glance */}
+      <section className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Amount owed" tone={totalOutstanding.length ? 'danger' : 'good'}>
+          {totalOutstanding.length
+            ? totalOutstanding.map(currency => <div key={currency}>{formatAmount(summary.byCurrency[currency]!.outstanding, currency)}</div>)
+            : <div>Nothing owed</div>}
+          <Sub>{summary.unpaidShipmentCount} unpaid shipment{summary.unpaidShipmentCount === 1 ? '' : 's'}</Sub>
+        </StatCard>
+        <StatCard label="Total invoiced">
+          {currencies.length ? currencies.map(currency => <div key={currency}>{formatAmount(summary.byCurrency[currency]!.invoiced, currency)}</div>) : <div>—</div>}
+          <Sub>Includes billable extra charges</Sub>
+        </StatCard>
+        <StatCard label="Total paid" tone="good">
+          {currencies.length ? currencies.map(currency => <div key={currency}>{formatAmount(summary.byCurrency[currency]!.paid, currency)}</div>) : <div>—</div>}
+          {currencies.some(currency => (summary.byCurrency[currency]?.credit ?? 0) > 0) && (
+            <Sub>Credit: {currencies.filter(currency => (summary.byCurrency[currency]?.credit ?? 0) > 0).map(currency => formatAmount(summary.byCurrency[currency]!.credit, currency)).join(' · ')}</Sub>
+          )}
+          {summary.lastPaymentAt && <Sub>Last payment {summary.lastPaymentAt}</Sub>}
+        </StatCard>
+        <StatCard label="Shipments">
+          <div>{summary.shipmentCount - summary.voidedCount}</div>
+          <Sub>{summary.activeCount} in progress · {summary.deliveredCount} delivered{summary.voidedCount ? ` · ${summary.voidedCount} voided` : ''}</Sub>
+          <Sub>{summary.totalWeightKg.toLocaleString()} kg · {summary.totalVolumeCbm.toLocaleString()} cbm · {summary.totalPieces.toLocaleString()} pcs</Sub>
+        </StatCard>
+      </section>
+
+      {/* Tabs */}
+      <div className="mb-3 flex gap-1 overflow-x-auto">
+        {tabs.filter(t => t.show).map(t => (
+          <button key={t.key} onClick={() => setTab(t.key)} className={`flex min-h-11 items-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-sm font-semibold transition-colors ${tab === t.key ? 'text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'}`} style={tab === t.key ? { backgroundColor: 'var(--kml-navy)' } : undefined}>
+            {t.label}
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${tab === t.key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>{t.count}</span>
+          </button>
+        ))}
+      </div>
+
+      <section className="data-surface">
+        {tab === 'shipments' && (
+          <ul className="divide-y divide-slate-100">
+            {!summary.rows.length && <Empty>No shipments for this customer yet.</Empty>}
+            {summary.rows.map(({ shipment, financial, currency, voided }) => (
+              <li key={shipment.id}>
+                <button onClick={() => onNavigate('shipment-detail', shipment.id)} className={`grid w-full gap-2 px-4 py-3.5 text-left hover:bg-slate-50 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:gap-5 ${voided ? 'opacity-60' : ''}`}>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-navy-700">{shipment.trackingNumber}</span>
+                      <StatusBadge status={shipment.status} />
+                      {voided && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">VOIDED</span>}
+                      {shipment.isOnHold && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">ON HOLD</span>}
+                    </div>
+                    <div className="mt-1 truncate text-sm text-slate-700">{shipment.description}</div>
+                    <div className="mt-0.5 text-xs text-slate-400">{shipment.createdAt.slice(0, 10)} · {shipment.shipmentType} · {shipment.origin} → {shipment.destinationCity} · {shipment.weightKg} kg · {shipment.volumeCbm} cbm · {shipment.pcs} pcs</div>
+                  </div>
+                  <div className="text-left text-xs sm:text-right">
+                    <div className="text-slate-400">Invoice</div>
+                    <div className="font-semibold tabular text-slate-800">{formatAmount(financial.totalDue, currency)}</div>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs sm:block sm:text-right">
+                    <div className={`font-semibold tabular ${financial.balance > 0.005 ? 'text-red-600' : 'text-emerald-600'}`}>{financial.balance > 0.005 ? `Owes ${formatAmount(financial.balance, currency)}` : 'Paid'}</div>
+                    <div className="sm:mt-1"><PaymentBadge status={financial.paymentStatus} /></div>
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {tab === 'payments' && canSeePayments && (
+          <ul className="divide-y divide-slate-100">
+            {!customerPayments.length && <Empty>No payments recorded yet.</Empty>}
+            {customerPayments.map(payment => (
+              <PaymentRow key={payment.id} payment={payment} tracking={payment.shipmentId ? shipmentById.get(payment.shipmentId)?.trackingNumber : payment.shipmentTrackingSnapshot}
+                onOpenShipment={payment.shipmentId ? () => onNavigate('shipment-detail', payment.shipmentId) : undefined}
+                onOpenReceipt={payment.shipmentId ? () => openDoc({ key: `rct-${payment.id}`, kind: 'receipt', number: payment.receiptNumber, detail: '', date: payment.date, shipmentId: payment.shipmentId, paymentId: payment.id }) : undefined}
+                loading={loadingDoc === `rct-${payment.id}`} />
+            ))}
+          </ul>
+        )}
+
+        {tab === 'documents' && (
+          <ul className="divide-y divide-slate-100">
+            {!documents.length && <Empty>No documents yet.</Empty>}
+            {documents.map(doc => (
+              <li key={doc.key} className="flex items-center gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-semibold text-slate-800">{doc.number}</span>
+                    <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${DOC_COLORS[doc.kind]}`}>{DOC_LABELS[doc.kind]}</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-xs text-slate-500">{doc.detail}</div>
+                  <div className="mt-0.5 flex gap-3 text-[11px] text-slate-400"><span>{doc.date.slice(0, 10)}</span>{doc.amount && <span className="font-semibold tabular text-slate-700">{doc.amount}</span>}</div>
+                </div>
+                <button onClick={() => openDoc(doc)} disabled={loadingDoc === doc.key} className="secondary-button min-h-11 shrink-0 px-3 text-xs">{loadingDoc === doc.key ? 'Opening…' : 'View'}</button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {tab === 'charges' && (
+          <ul className="divide-y divide-slate-100">
+            {!customerCharges.length && <Empty>No billable extra charges.</Empty>}
+            {customerCharges.map(charge => (
+              <li key={charge.id} className="flex items-center gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-slate-800">{charge.customLabel || CARGO_EXTRA_CHARGE_LABELS[charge.chargeType]}</div>
+                  <div className="mt-0.5 text-xs text-slate-400">
+                    {charge.chargeDate}
+                    {' · '}
+                    <button onClick={() => onNavigate('shipment-detail', charge.shipmentId)} className="font-mono text-navy-700 hover:underline">{shipmentById.get(charge.shipmentId)?.trackingNumber}</button>
+                    {charge.note ? ` · ${charge.note}` : ''}
+                  </div>
+                </div>
+                <div className="font-semibold tabular text-slate-800">{formatAmount(charge.amount, charge.currency)}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {viewer && <PDFViewer url={viewer.url} title={viewer.title} onClose={() => setViewer(null)} onDownload={viewer.download} />}
+    </div>
+  )
+}
+
+function PaymentRow({ payment, tracking, onOpenShipment, onOpenReceipt, loading }: { payment: PaymentRecord; tracking?: string; onOpenShipment?: () => void; onOpenReceipt?: () => void; loading: boolean }) {
+  const counted = isCountedPayment(payment)
+  return (
+    <li className={`flex flex-wrap items-center gap-3 px-4 py-3 ${counted ? '' : 'opacity-60'}`}>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs font-semibold text-navy-700">{payment.receiptNumber}</span>
+          {!counted && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">{payment.status}</span>}
+        </div>
+        <div className="mt-0.5 text-xs text-slate-400">
+          {payment.date} · {payment.method} · {onOpenShipment
+            ? <button onClick={onOpenShipment} className="font-mono text-navy-700 hover:underline">{tracking}</button>
+            : <span className="font-mono" title="Shipment deleted — financial record retained">{tracking || '—'}</span>}
+        </div>
+        {payment.note && <div className="mt-0.5 text-xs text-slate-500">{payment.note}</div>}
+      </div>
+      <div className="font-bold tabular text-emerald-700">{formatAmount(payment.amount, payment.currency)}</div>
+      {onOpenReceipt && <button onClick={onOpenReceipt} disabled={loading} className="secondary-button min-h-11 px-3 text-xs">{loading ? 'Opening…' : 'Receipt'}</button>}
+    </li>
+  )
+}
+
+function StatCard({ label, tone, children }: { label: string; tone?: 'danger' | 'good'; children: React.ReactNode }) {
+  const color = tone === 'danger' ? 'text-red-600' : tone === 'good' ? 'text-emerald-700' : 'text-slate-900'
+  return (
+    <div className="premium-card p-4">
+      <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</div>
+      <div className={`mt-2 text-lg font-bold tabular ${color}`}>{children}</div>
+    </div>
+  )
+}
+
+function Sub({ children }: { children: React.ReactNode }) {
+  return <div className="mt-1 text-xs font-normal text-slate-500">{children}</div>
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <li className="px-4 py-12 text-center text-sm text-slate-400">{children}</li>
+}
+
+function initialsOf(name: string) {
+  return name.split(/\s+/).filter(Boolean).map(part => part[0]).join('').slice(0, 2).toUpperCase() || '?'
+}
+
+function BackIcon() {
+  return <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+}

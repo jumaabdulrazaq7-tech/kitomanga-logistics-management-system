@@ -26,6 +26,7 @@ const PackingList = lazy(() => import('./screens/PackingList'))
 const ScanItem = lazy(() => import('./screens/ScanItem'))
 const ItemDetails = lazy(() => import('./screens/ItemDetails'))
 const Customers = lazy(() => import('./screens/Customers'))
+const CustomerProfile = lazy(() => import('./screens/CustomerProfile'))
 const Storage = lazy(() => import('./screens/Storage'))
 const Payments = lazy(() => import('./screens/Payments'))
 const Expenses = lazy(() => import('./screens/Expenses'))
@@ -48,6 +49,7 @@ export type Screen =
   | 'scan-item'
   | 'item-detail'
   | 'customers'
+  | 'customer-detail'
   | 'storage'
   | 'payments'
   | 'expenses'
@@ -78,6 +80,7 @@ const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
   'create-shipment': 'shipments.create',
   'shipment-detail': 'shipments.view',
   customers: 'customers.view',
+  'customer-detail': 'customers.view',
   'packing-list': 'packing.view',
   'scan-item': 'packing.view',
   storage: 'packing.view',
@@ -96,6 +99,7 @@ const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>>
   'create-shipment': { title: 'Create Shipment', eyebrow: 'New cargo entry' },
   'shipment-detail': { title: 'Shipment Details', eyebrow: 'Cargo operations' },
   customers: { title: 'Customers', eyebrow: 'Customer directory' },
+  'customer-detail': { title: 'Customer Profile', eyebrow: 'Customer account' },
   'packing-list': { title: 'Packing Lists', eyebrow: 'Dispatch preparation' },
   'scan-item': { title: 'Scan Item', eyebrow: 'QR operations' },
   storage: { title: 'Storage', eyebrow: 'Warehouse inventory' },
@@ -116,6 +120,7 @@ export default function App() {
   const [screen, setScreen] = useLocalStorage<Screen>(`${BRAND.storagePrefix}-screen`, 'dashboard')
   const [activeShipmentId, setActiveShipmentId] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-ship-id`, undefined)
   const [activeDraftId, setActiveDraftId] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-draft-id`, undefined)
+  const [activeCustomerId, setActiveCustomerId] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-customer-id`, undefined)
   const [activeItemCode, setActiveItemCode] = useLocalStorage<string | undefined>(`${BRAND.storagePrefix}-item-code`, undefined)
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(`${BRAND.storagePrefix}-sidebar`, false)
   const [docsOpen, setDocsOpen] = useState(false)
@@ -175,6 +180,7 @@ export default function App() {
     setMobileNavOpen(false)
     if (s === 'shipment-detail' && id) setActiveShipmentId(id)
     if (s === 'item-detail' && id) setActiveItemCode(id)
+    if (s === 'customer-detail' && id) setActiveCustomerId(id)
     // Resume the given draft, or start a new one.
     if (s === 'create-shipment') setActiveDraftId(id ?? crypto.randomUUID())
   }
@@ -248,7 +254,7 @@ export default function App() {
           {visibleNav.map(item => {
             if (!item.label) return <div key={item.id} className="my-2 mx-2 border-t" style={{ borderColor: 'rgba(255,255,255,0.07)' }} />
             const Icon = item.icon!
-            const isActive = screen === item.screen || (item.id === 'shipments' && ['shipment-detail', 'create-shipment'].includes(screen)) || (item.id === 'scan-item' && screen === 'item-detail')
+            const isActive = screen === item.screen || (item.id === 'shipments' && ['shipment-detail', 'create-shipment'].includes(screen)) || (item.id === 'scan-item' && screen === 'item-detail') || (item.id === 'customers' && screen === 'customer-detail')
             return (
               <button
                 key={item.id}
@@ -333,6 +339,7 @@ export default function App() {
           {screen === 'scan-item' && <ScanItem onNavigate={navigate} />}
           {screen === 'item-detail' && <ItemDetails itemCode={activeItemCode || ''} onNavigate={navigate} />}
           {screen === 'customers' && <Customers onNavigate={navigate} />}
+          {screen === 'customer-detail' && <CustomerProfile customerId={activeCustomerId || ''} onNavigate={navigate} />}
           {screen === 'storage' && <Storage onNavigate={navigate} />}
           {screen === 'payments' && <Payments onNavigate={navigate} />}
           {screen === 'expenses' && <Expenses onNavigate={navigate} />}

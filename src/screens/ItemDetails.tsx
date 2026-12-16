@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
+import CustomerLink from '../components/CustomerLink'
 import Modal from '../components/Modal'
 import { itemQrUrl } from '../lib/itemStickers'
 import { printStickers } from '../lib/directPrint'
@@ -67,7 +68,7 @@ export default function ItemDetails({ itemCode, onNavigate }: Props) {
             <div className="text-xs font-bold tracking-[0.2em] text-navy-700">{settings.companyName}</div>
             <h2 className="mt-1 break-words text-xl font-bold text-slate-900 sm:text-2xl">{item.description}</h2>
             <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-              <Detail label="Customer" value={displayCustomer} /><Detail label="Tracking Number" value={shipment.trackingNumber} />
+              <Detail label="Customer" value={<CustomerLink customerId={customer?.id} onNavigate={onNavigate} className="text-navy-700">{displayCustomer}</CustomerLink>} /><Detail label="Tracking Number" value={shipment.trackingNumber} />
               <Detail label="Shipping Method" value={shipment.shipmentType.toUpperCase()} /><Detail label="Shipment Status" value={shipment.status} />
             </div>
             <div className="mt-5 grid gap-2 sm:grid-cols-3">
@@ -110,5 +111,5 @@ export default function ItemDetails({ itemCode, onNavigate }: Props) {
   )
 }
 
-function Detail({ label, value }: { label: string; value: string }) { return <div><div className="text-xs text-slate-400">{label}</div><div className="font-semibold text-slate-700">{value}</div></div> }
+function Detail({ label, value }: { label: string; value: React.ReactNode }) { return <div><div className="text-xs text-slate-400">{label}</div><div className="font-semibold text-slate-700">{value}</div></div> }
 function QuantityCard({ label, value, unit, tone }: { label: string; value: number; unit: string; tone: 'slate' | 'amber' | 'green' }) { const classes = tone === 'green' ? 'bg-emerald-50 text-emerald-800' : tone === 'amber' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-800'; return <div className={`rounded-xl p-3 ${classes}`}><div className="text-[10px] font-semibold uppercase">{label}</div><div className="mt-1 font-bold">{formatPackingQuantity(value)} <span className="text-xs">{unit}</span></div></div> }

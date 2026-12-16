@@ -15,6 +15,7 @@ import { printShippingLabelAuto, printStickers } from '../lib/directPrint'
 import { allocatedQuantity, availableQuantity, formatPackingQuantity, shipmentPackingSummary } from '../lib/packing'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
+import CustomerLink from '../components/CustomerLink'
 import { isCorrection, nextShipmentStatus, timelineState, validateStatusTransition } from '../lib/statusLifecycle'
 import { shipmentFinancialSummary } from '../lib/accounting'
 import { hasPermission } from '../lib/permissions'
@@ -471,7 +472,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
               </div>
             </div>
             <div className="space-y-2.5 text-sm">
-              <InfoRow label="Customer" value={customer?.company || customer?.name || shipment.customerNameSnapshot || '—'} />
+              <InfoRow label="Customer" value={<CustomerLink customerId={customer?.id} onNavigate={onNavigate} className="font-semibold text-navy-700">{customer?.company || customer?.name || shipment.customerNameSnapshot || '—'}</CustomerLink>} />
               <InfoRow label="Description" value={shipment.description} />
               <InfoRow label="Service" value={shipment.serviceType} />
               <InfoRow label="Category" value={shipment.cargoCategory} />
@@ -924,7 +925,7 @@ function PanelCard({ title, icon, children }: { title: string; icon: React.React
   )
 }
 
-function InfoRow({ label, value }: { label: string; value: string }) {
+function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex gap-2">
       <span className="text-slate-400 text-xs min-w-[88px] flex-shrink-0">{label}</span>
