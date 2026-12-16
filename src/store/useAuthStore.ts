@@ -270,6 +270,7 @@ const FEATURE_PERMISSIONS: Record<string, PermissionCode> = {
   'shipment.void': 'shipments.delete',
   'payment.refund': 'payments.create',
   'shipment.rate_override': 'shipments.edit',
+  'shipment.update_status': 'shipments.update_status',
   'shipping_rates.manage': 'settings.edit',
   'exchange_rates.manage': 'settings.edit',
   'invoice.edit': 'invoices.edit',

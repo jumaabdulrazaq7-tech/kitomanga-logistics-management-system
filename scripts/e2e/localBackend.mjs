@@ -78,6 +78,18 @@ export async function createBackend() {
     return { where: where.length ? `where ${where.join(' and ')}` : '', values }
   }
 
+  // child table -> parent table -> foreign key column, for embedded selects like payment_records?select=*,payment_attachments(*)
+  const foreignKeys = new Map()
+  for (const row of await q(`select child.relname as child, parent.relname as parent, attribute.attname as column
+      from pg_constraint constraint_row
+      join pg_class child on child.oid = constraint_row.conrelid
+      join pg_class parent on parent.oid = constraint_row.confrelid
+      join pg_namespace ns on ns.oid = child.relnamespace and ns.nspname = 'public'
+      join pg_attribute attribute on attribute.attrelid = child.oid and attribute.attnum = constraint_row.conkey[1]
+      where constraint_row.contype = 'f' and array_length(constraint_row.conkey, 1) = 1`)) {
+    foreignKeys.set(`${row.child}->${row.parent}`, row.column)
+  }
+
   function selectList(table, select = '*') {
     const parts = []; let depth = 0; let cur = ''
     for (const ch of select) { if (ch === '(') depth++; if (ch === ')') depth--; if (ch === ',' && depth === 0) { parts.push(cur.trim()); cur = '' } else cur += ch }
@@ -86,7 +98,8 @@ export async function createBackend() {
     return parts.map(part => {
       const m = /^([a-z_]+)\((.*)\)$/.exec(part)
       if (!m) return part === '*' ? 't.*' : `t.${ident(part)}`
-      return `coalesce((select jsonb_agg(to_jsonb(r)) from public.${ident(m[1])} r where r.${ident(fk)} = t.id), '[]'::jsonb) as ${ident(m[1])}`
+      const column = foreignKeys.get(`${m[1]}->${table}`) ?? fk
+      return `coalesce((select jsonb_agg(to_jsonb(r)) from public.${ident(m[1])} r where r.${ident(column)} = t.id), '[]'::jsonb) as ${ident(m[1])}`
     }).join(', ')
   }
 
@@ -180,5 +193,85 @@ export async function createBackend() {
     }
   }
 
-  return { db, q, handle, close: () => db.close() }
+  // ---- Storage and the document Edge Functions (binary bodies) ----
+  const files = new Map() // "<bucket>/<path>" -> { bytes, contentType }
+  const sentEmails = []
+
+  function multipartFile(buffer, contentType) {
+    const boundary = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType ?? '')
+    if (!boundary) return buffer
+    const marker = Buffer.from(`--${boundary[1] ?? boundary[2]}`)
+    let start = buffer.indexOf(marker)
+    while (start !== -1) {
+      const next = buffer.indexOf(marker, start + marker.length)
+      if (next === -1) break
+      const part = buffer.subarray(start + marker.length, next)
+      const headerEnd = part.indexOf('\r\n\r\n')
+      const headers = part.subarray(0, headerEnd).toString()
+      if (/filename=|name=""/.test(headers) || !/name="cacheControl"/.test(headers) && /Content-Type/i.test(headers)) {
+        return part.subarray(headerEnd + 4, part.length - 2)
+      }
+      start = next
+    }
+    return buffer
+  }
+
+  async function handleBinary(method, url, headers, buffer) {
+    const u = new URL(url)
+    const objectPath = /^\/storage\/v1\/object\/(?:authenticated\/|sign\/|public\/)?([^/]+)\/(.+)$/.exec(u.pathname)
+    if (u.pathname.startsWith('/storage/v1/object/sign/') && objectPath) {
+      return { status: 200, json: { signedURL: `/object/sign/${objectPath[1]}/${objectPath[2]}?token=local-signed` } }
+    }
+    if (u.pathname.startsWith('/storage/v1/object/') && method === 'POST' && objectPath && !u.pathname.includes('/authenticated/')) {
+      const [, bucket, name] = objectPath
+      const key = `${bucket}/${decodeURIComponent(name)}`
+      if (files.has(key)) return { status: 409, json: { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' } }
+      const bytes = multipartFile(buffer ?? Buffer.alloc(0), headers['content-type'])
+      files.set(key, { bytes, contentType: headers['content-type'] })
+      await q('insert into storage.objects(bucket_id, name, owner) values ($1, $2, $3)', [bucket, decodeURIComponent(name), ADMIN_ID])
+      return { status: 200, json: { Key: key, Id: randomUUID() } }
+    }
+    if (u.pathname.startsWith('/storage/v1/object/') && method === 'GET' && objectPath) {
+      const file = files.get(`${objectPath[1]}/${decodeURIComponent(objectPath[2])}`)
+      return file ? { status: 200, bytes: file.bytes, contentType: 'application/octet-stream' } : { status: 404, json: { message: 'Object not found' } }
+    }
+    if (u.pathname.startsWith('/storage/v1/object/') && method === 'DELETE') {
+      const bucket = u.pathname.split('/').pop()
+      const body = buffer?.length ? JSON.parse(buffer.toString()) : {}
+      for (const name of body.prefixes ?? []) files.delete(`${bucket}/${name}`)
+      return { status: 200, json: [] }
+    }
+    if (u.pathname === '/functions/v1/shared-document') {
+      const body = buffer?.length ? JSON.parse(buffer.toString()) : {}
+      const [row] = await q('select public.open_document_share($1) as r', [body.token ?? ''])
+      const share = row.r
+      if (!share.ok) {
+        const messages = { NOT_FOUND: 'This document link is not valid.', EXPIRED: 'This document link has expired. Ask us for a new one.', REVOKED: 'This document link has been withdrawn. Ask us for a new one.' }
+        return { status: share.reason === 'NOT_FOUND' ? 404 : 410, json: { error: messages[share.reason], reason: share.reason } }
+      }
+      const file = files.get(`shared-documents/${share.storage_path}`)
+      if (!file) return { status: 502, json: { error: 'The document could not be loaded.' } }
+      return {
+        status: 200, bytes: file.bytes, contentType: 'application/pdf',
+        headers: {
+          'content-disposition': `inline; filename="${share.file_name}"`,
+          'x-document-number': encodeURIComponent(share.document_number), 'x-document-type': share.document_type,
+          'x-document-expires': share.expires_at, 'x-company-name': encodeURIComponent(share.company_name ?? ''),
+          'access-control-expose-headers': 'Content-Disposition, X-Document-Number, X-Document-Type, X-Document-Expires, X-Company-Name',
+        },
+      }
+    }
+    if (u.pathname === '/functions/v1/send-document-email') {
+      const body = JSON.parse(buffer?.toString() || '{}')
+      const [share] = await q('select * from public.document_shares where id::text = $1', [body.shareId ?? ''])
+      if (!share || share.channel !== 'EMAIL' || share.recipient?.toLowerCase() !== String(body.to).toLowerCase()) return { status: 400, json: { error: 'This share is not valid any more. Share the document again.' } }
+      const file = files.get(`shared-documents/${share.storage_path}`)
+      sentEmails.push({ to: body.to, subject: body.subject, message: body.message, attachment: share.file_name, bytes: file?.bytes.length ?? 0 })
+      await q('select public.record_document_share_email($1::uuid, true, null, $2::uuid)', [share.id, ADMIN_ID])
+      return { status: 200, json: { success: true } }
+    }
+    return null
+  }
+
+  return { db, q, handle, handleBinary, sentEmails, files, close: () => db.close() }
 }

@@ -120,7 +120,7 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
       {/* Shipment lifecycle counts — each tile opens the independent Shipments module pre-filtered to that status */}
       <div>
         <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-widest mb-3">Shipments by Status</h2>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7" aria-label="Shipment lifecycle counts">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7" aria-label="Shipment lifecycle counts">
           {STATUS_ORDER.map(status => (
             <button key={status} type="button" onClick={() => onViewShipmentsByStatus ? onViewShipmentsByStatus(status) : onNavigate('shipments')} className="rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-slate-300 hover:bg-slate-50">
               <div className="text-2xl font-bold text-slate-900">{kpis.byStatus[status]}</div>

@@ -21,6 +21,7 @@ import {
 } from '../lib/packing'
 import { useAppStore } from '../store/useAppStore'
 import { canUser, useAuthStore } from '../store/useAuthStore'
+import { STATUS_ORDER } from '../types'
 
 interface Props { onNavigate: (screen: Screen, id?: string) => void }
 
@@ -68,7 +69,7 @@ export default function PackingList({ onNavigate }: Props) {
 
   const availableToAdd = shipments.filter(shipment =>
     !pl?.shipmentIds.includes(shipment.id)
-    && ['RECEIVED', 'PACKED'].includes(shipment.status)
+    && STATUS_ORDER.indexOf(shipment.status) < STATUS_ORDER.indexOf('DISPATCHED')
     && (addShipSearch === '' || shipment.trackingNumber.toLowerCase().includes(addShipSearch.toLowerCase())
       || customers.find(customer => customer.id === shipment.customerId)?.company.toLowerCase().includes(addShipSearch.toLowerCase())))
 

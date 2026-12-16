@@ -1,9 +1,12 @@
 import { useState, useMemo } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { formatAmount } from '../types'
-import { generateInvoicePDF, printPaymentReceipt, printPackingList, printShippingLabel } from '../lib/pdf'
+import { generateInvoicePDF, printPaymentReceipt, printPackingList, printShipmentReceipt, printShippingLabel } from '../lib/pdf'
 import { shipmentFinancialSummary } from '../lib/accounting'
 import PDFViewer from './PDFViewer'
+import ShareDocumentDialog, { ShareIcon } from './ShareDocumentDialog'
+import type { ShareableDocument } from '../lib/documentShare'
+import { grnDocument, invoiceDocument, labelDocument, packingListDocument, paymentReceiptDocument } from '../lib/shareableDocuments'
 import toast from 'react-hot-toast'
 
 interface Props {
@@ -11,10 +14,11 @@ interface Props {
   onClose: () => void
 }
 
-type DocType = 'all' | 'invoice' | 'receipt' | 'packing-list' | 'label'
+type DocType = 'all' | 'invoice' | 'grn' | 'receipt' | 'packing-list' | 'label'
 
 const TYPE_LABELS: Record<Exclude<DocType, 'all'>, string> = {
   invoice: 'Invoice',
+  grn: 'GRN',
   receipt: 'Receipt',
   'packing-list': 'Packing List',
   label: 'Shipping Label',
@@ -22,6 +26,7 @@ const TYPE_LABELS: Record<Exclude<DocType, 'all'>, string> = {
 
 const TYPE_COLORS: Record<Exclude<DocType, 'all'>, string> = {
   invoice: 'bg-navy-100 text-navy-700',
+  grn: 'bg-sky-100 text-sky-700',
   receipt: 'bg-emerald-100 text-emerald-700',
   'packing-list': 'bg-violet-100 text-violet-700',
   label: 'bg-amber-100 text-amber-700',
@@ -33,6 +38,7 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
   const [q, setQ] = useState('')
   const [loading, setLoading] = useState<string | null>(null)
   const [viewer, setViewer] = useState<{ url: string; title: string; downloadFn: () => void } | null>(null)
+  const [shareDoc, setShareDoc] = useState<ShareableDocument | null>(null)
 
   const getCustomer = (id: string) => customers.find(c => c.id === id)
 
@@ -69,6 +75,20 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
         amount: formatAmount(financial.totalDue, s.invoiceCurrency ?? s.currency),
         statusBadge: ps,
         statusColor: ps === 'Paid' ? 'bg-emerald-100 text-emerald-700' : ps === 'Partially Paid' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700',
+        shipmentId: s.id,
+      })
+    })
+
+    // Goods Received Notes (one per shipment)
+    shipments.forEach(s => {
+      const c = getCustomer(s.customerId)
+      result.push({
+        id: `grn-${s.id}`,
+        type: 'grn',
+        number: s.trackingNumber,
+        label: `Goods Received Note — ${s.trackingNumber}`,
+        customer: c?.company || 'Unknown',
+        date: s.createdAt,
         shipmentId: s.id,
       })
     })
@@ -139,6 +159,13 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
       const url = await generateInvoicePDF(s, c, pmts, settings, getExtraChargesForShipment(s.id), 'view')
       return { url, downloadFn: () => generateInvoicePDF(s, c, pmts, settings, getExtraChargesForShipment(s.id), 'download') }
     }
+    if (doc.type === 'grn' && doc.shipmentId) {
+      const s = shipments.find(s => s.id === doc.shipmentId)!
+      const c = getCustomer(s.customerId)
+      const pmts = getPaymentsForShipment(s.id)
+      const url = await printShipmentReceipt(s, c, pmts, settings, getExtraChargesForShipment(s.id), 'view')
+      return { url, downloadFn: () => printShipmentReceipt(s, c, pmts, settings, getExtraChargesForShipment(s.id), 'download') }
+    }
     if (doc.type === 'receipt' && doc.paymentId && doc.shipmentId) {
       const p = payments.find(p => p.id === doc.paymentId)!
       const s = shipments.find(s => s.id === doc.shipmentId)!
@@ -161,6 +188,30 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
       return { url, downloadFn: () => printShippingLabel(s, c, settings, 'download') }
     }
     return null
+  }
+
+  function shareableFor(doc: DocItem): ShareableDocument | null {
+    const s = doc.shipmentId ? shipments.find(candidate => candidate.id === doc.shipmentId) : undefined
+    const c = s ? getCustomer(s.customerId) : undefined
+    if (doc.type === 'invoice' && s) return invoiceDocument(s, c, getPaymentsForShipment(s.id), settings, getExtraChargesForShipment(s.id))
+    if (doc.type === 'grn' && s) return grnDocument(s, c, getPaymentsForShipment(s.id), settings, getExtraChargesForShipment(s.id))
+    if (doc.type === 'label' && s) return labelDocument(s, c, settings)
+    if (doc.type === 'receipt' && s && doc.paymentId) {
+      const p = payments.find(candidate => candidate.id === doc.paymentId)
+      return p ? paymentReceiptDocument(p, s, c, settings, getPaymentsForShipment(s.id), getExtraChargesForShipment(s.id)) : null
+    }
+    if (doc.type === 'packing-list' && doc.packingListId) {
+      const pl = packingLists.find(candidate => candidate.id === doc.packingListId)
+      if (!pl) return null
+      return packingListDocument(pl, shipments.filter(candidate => pl.shipmentIds.includes(candidate.id)), packingBoxes.filter(box => box.packingListId === pl.id), packingAllocations, customers, settings)
+    }
+    return null
+  }
+
+  function handleShare(doc: DocItem) {
+    const shareable = shareableFor(doc)
+    if (shareable) setShareDoc(shareable)
+    else toast.error('This document cannot be shared.')
   }
 
   async function handleView(doc: DocItem) {
@@ -191,6 +242,7 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
   const counts: Record<DocType, number> = {
     all: docs.length,
     invoice: docs.filter(d => d.type === 'invoice').length,
+    grn: docs.filter(d => d.type === 'grn').length,
     receipt: docs.filter(d => d.type === 'receipt').length,
     'packing-list': docs.filter(d => d.type === 'packing-list').length,
     label: docs.filter(d => d.type === 'label').length,
@@ -199,6 +251,7 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
   const TABS: { key: DocType; label: string; icon: React.ReactNode }[] = [
     { key: 'all', label: 'All', icon: <GridIcon /> },
     { key: 'invoice', label: 'Invoices', icon: <InvoiceIcon /> },
+    { key: 'grn', label: 'GRNs', icon: <InvoiceIcon /> },
     { key: 'receipt', label: 'Receipts', icon: <ReceiptIcon /> },
     { key: 'packing-list', label: 'Packing Lists', icon: <ListIcon /> },
     { key: 'label', label: 'Labels', icon: <TagIcon /> },
@@ -283,6 +336,10 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
                         className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-50 transition-colors">
                         {isLoading ? <SpinnerIcon /> : <EyeIcon />} View
                       </button>
+                      <button onClick={() => handleShare(doc)} title="Share by email or WhatsApp" aria-label={`Share ${doc.label}`}
+                        className="flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-navy-200 text-navy-700 hover:bg-navy-50 transition-colors">
+                        <ShareIcon />
+                      </button>
                       <button onClick={() => handleDownload(doc)} disabled={isDlLoading} title="Download PDF"
                         className="flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-50 transition-colors">
                         {isDlLoading ? <SpinnerIcon /> : <DownloadIcon />}
@@ -297,9 +354,11 @@ export default function DocumentsDrawer({ open, onClose }: Props) {
 
         {/* Footer */}
         <div className="px-4 py-3 border-t border-slate-100 flex-shrink-0 bg-slate-50">
-          <p className="text-[10px] text-slate-400 text-center">Click "View" to preview · "↓" to download PDF</p>
+          <p className="text-[10px] text-slate-400 text-center">"View" to preview · share by email or WhatsApp · "↓" to download PDF</p>
         </div>
       </div>
+
+      {shareDoc && <ShareDocumentDialog open documents={[shareDoc]} onClose={() => setShareDoc(null)} />}
 
       {/* Inline PDF Viewer */}
       {viewer && (

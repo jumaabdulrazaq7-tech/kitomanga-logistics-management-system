@@ -9,6 +9,9 @@ import Pager, { usePaged } from '../components/Pager'
 import { downloadCsv } from '../lib/csv'
 import { businessToday } from '../lib/businessDate'
 import CustomerLink from '../components/CustomerLink'
+import { useLocalStorage } from '../lib/useLocalStorage'
+import { CUSTOMER_SORT_OPTIONS, isCustomerSort, sortCustomers } from '../lib/customerSort'
+import type { CustomerSort } from '../lib/customerSort'
 import { TANZANIA_CITIES } from '../types'
 import type { Customer } from '../types'
 import toast from 'react-hot-toast'
@@ -31,6 +34,8 @@ export default function Customers({ onNavigate }: Props) {
   const [q, setQ] = useState('')
   const [cityFilter, setCityFilter] = useState('')
   const [showArchived, setShowArchived] = useState(false)
+  const [storedSort, setSort] = useLocalStorage<CustomerSort>('kml.customers.sort', 'name-asc')
+  const sort: CustomerSort = isCustomerSort(storedSort) ? storedSort : 'name-asc'
   const [modal, setModal] = useState<null | 'add' | 'edit'>(null)
   const [editing, setEditing] = useState<Customer | null>(null)
   const [form, setForm] = useState<typeof BLANK>({ ...BLANK })
@@ -54,8 +59,8 @@ export default function Customers({ onNavigate }: Props) {
       )
     }
     if (cityFilter) list = list.filter(c => c.city === cityFilter)
-    return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [customers, q, cityFilter, showArchived])
+    return sortCustomers(list, sort)
+  }, [customers, q, cityFilter, showArchived, sort])
 
   function validate(f: typeof BLANK) {
     const e: Partial<typeof BLANK> = {}
@@ -132,7 +137,7 @@ export default function Customers({ onNavigate }: Props) {
   }, [shipments])
   const shipmentCountFor = (id: string) => shipmentCounts.get(id) ?? 0
   const cityOptions = useMemo(() => [...new Set([...KNOWN_CITIES, ...customers.map(c => c.city).filter(Boolean)])].sort(), [customers])
-  const paged = usePaged(filtered, [q, cityFilter, showArchived])
+  const paged = usePaged(filtered, [q, cityFilter, showArchived, sort])
   const canExport = canUser(currentUser, 'reports.export_csv')
   function exportCustomers() {
     downloadCsv(`customers_${businessToday()}`, ['Customer No', 'Company', 'Contact', 'Phone', 'Email', 'City', 'Address', 'Shipments', 'Archived', 'Notes'],
@@ -153,7 +158,7 @@ export default function Customers({ onNavigate }: Props) {
       />
 
       {/* Filters */}
-      <div className="mb-5 grid gap-3 sm:grid-cols-[1fr_auto]">
+      <div className="mb-5 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
         <div className="relative min-w-0">
           <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400" />
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, company, phone…" className="form-input pl-8" />
@@ -161,6 +166,9 @@ export default function Customers({ onNavigate }: Props) {
         <select value={cityFilter} onChange={e => setCityFilter(e.target.value)} className="form-input sm:w-auto">
           <option value="">All Cities</option>
           {cityOptions.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <select value={sort} onChange={e => setSort(isCustomerSort(e.target.value) ? e.target.value : 'name-asc')} aria-label="Sort customers" className="form-input sm:w-auto">
+          {CUSTOMER_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>Sort: {option.label}</option>)}
         </select>
       </div>
       <label className="mb-5 -mt-2 flex items-center gap-2 text-xs text-slate-500">

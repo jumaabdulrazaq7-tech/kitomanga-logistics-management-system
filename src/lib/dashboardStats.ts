@@ -1,5 +1,12 @@
 import type { CargoExtraCharge, Currency, Customer, PaymentRecord, Shipment, ShipmentStatus } from '../types'
 import { shipmentFinancialSummary } from './accounting.ts'
+import { STATUS_ORDER } from '../types/index.ts'
+
+const rank = (status: ShipmentStatus) => STATUS_ORDER.indexOf(status)
+/** Still at the origin warehouse (Created … Packed). */
+const isWaitingDispatch = (status: ShipmentStatus) => rank(status) >= 0 && rank(status) < rank('DISPATCHED')
+/** Arrived at the destination office but not yet delivered. */
+const isAtDestination = (status: ShipmentStatus) => rank(status) >= rank('ARRIVED') && status !== 'DELIVERED'
 
 export type AmountByCurrency = Partial<Record<Currency, number>>
 
@@ -102,8 +109,9 @@ export function dashboardStats(
       debtor.rankUsd += toUsd(balance, currency, shipment)
       debtors.set(key, debtor)
     }
-    const waitingSince = shipment.status === 'ARRIVED' ? (shipment.arrivedAt || shipment.updatedAt) : shipment.createdAt
-    if (['RECEIVED', 'PACKED', 'ARRIVED'].includes(shipment.status) && waitingSince) {
+    const atDestination = isAtDestination(shipment.status)
+    const waitingSince = atDestination ? (shipment.arrivedAt || shipment.updatedAt) : shipment.createdAt
+    if ((isWaitingDispatch(shipment.status) || atDestination) && waitingSince) {
       const days = daysBetween(waitingSince, today)
       if (days >= LONG_WAIT_DAYS) waitingLong.push({ shipment, days })
     }
@@ -120,8 +128,8 @@ export function dashboardStats(
 
   return {
     receivedToday: live.filter(shipment => shipment.createdAt.slice(0, 10) === today).length,
-    waitingDispatch: live.filter(shipment => shipment.status === 'RECEIVED' || shipment.status === 'PACKED').length,
-    arrived: live.filter(shipment => shipment.status === 'ARRIVED').length,
+    waitingDispatch: live.filter(shipment => isWaitingDispatch(shipment.status)).length,
+    arrived: live.filter(shipment => isAtDestination(shipment.status)).length,
     byStatus,
     outstandingCount,
     outstanding,

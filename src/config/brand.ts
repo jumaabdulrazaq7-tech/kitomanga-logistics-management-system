@@ -16,6 +16,8 @@ export const BRAND = {
   code: 'KML',
   storagePrefix: 'kml',
   website: 'https://kitomangalogistics.com',
+  /** Public address of this app, used for links when it runs inside the native app shells. */
+  appUrl: 'https://app.kitomangalogistics.com',
   colors: {
     primary: '#023A99', // logo blue
     secondary: '#D90714', // logo red
