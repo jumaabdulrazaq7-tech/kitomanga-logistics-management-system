@@ -16,3 +16,11 @@ verify_jwt = false
 
 [functions.complete-password-change]
 verify_jwt = false
+
+# Public download for shared document links; it checks the link token itself.
+[functions.shared-document]
+verify_jwt = false
+
+# Checks the staff session itself (auth.getUser on the bearer token).
+[functions.send-document-email]
+verify_jwt = false

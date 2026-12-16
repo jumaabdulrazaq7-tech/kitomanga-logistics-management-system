@@ -155,6 +155,7 @@ export default function Settings({ onNavigate }: Props) {
               <div className="grid gap-3 md:grid-cols-2">
                 {([['trackingPrefix', 'Shipment / tracking', true], ['invoicePrefix', 'Invoice', true], ['receiptPrefix', 'Receipt', true], ['packingListPrefix', 'Packing list', true], ['grnPrefix', 'Goods Received Note (reserved)', true], ['customerPrefix', 'Customer', false]] as const).map(([key, label, dated]) => <Field key={key} label={label}><input {...text(key)} className="form-input font-mono uppercase" /><span className="mt-1 block font-mono text-[11px] text-slate-500">e.g. {dated ? previewDatedNumber(form[key] || DEFAULT_SETTINGS[key]) : previewRunningNumber(form[key] || DEFAULT_SETTINGS[key])}</span></Field>)}
                 <Field label="Time zone for the date in numbers"><input {...text('documentNumberTimezone')} placeholder="Asia/Dubai" className="form-input" /></Field>
+                <Field label="Shared document links work for (hours)"><input type="number" min={1} max={720} value={form.documentShareExpiryHours} disabled={!canEdit || saving} onChange={event => setForm(current => ({ ...current, documentShareExpiryHours: Number(event.target.value) || 72 }))} className="form-input" /><span className="mt-1 block text-[11px] text-slate-500">Email and WhatsApp document links stop working after this time (1 hour to 30 days). Default 72.</span></Field>
               </div>
             </SettingsCard>
             <SettingsCard title="Payment Methods & Bank Details">

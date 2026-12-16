@@ -23,6 +23,7 @@ const Shipments = lazy(() => import('./screens/Shipments'))
 const CreateShipment = lazy(() => import('./screens/CreateShipment'))
 const ShipmentDetail = lazy(() => import('./screens/ShipmentDetail'))
 const PublicTracking = lazy(() => import('./screens/PublicTracking'))
+const SharedDocument = lazy(() => import('./screens/SharedDocument'))
 const PackingList = lazy(() => import('./screens/PackingList'))
 const ScanItem = lazy(() => import('./screens/ScanItem'))
 const ItemDetails = lazy(() => import('./screens/ItemDetails'))
@@ -231,6 +232,9 @@ export default function App() {
   if (!initialized) {
     return <AppLoading label="Preparing your secure workspace" dark />
   }
+
+  const sharedDocumentToken = new URLSearchParams(window.location.search).get('document')
+  if (sharedDocumentToken) return <><Suspense fallback={<PageLoader />}><SharedDocument token={sharedDocumentToken} /></Suspense><Toaster position="top-right" /></>
 
   const isPublic = screen === 'public-tracking' || new URLSearchParams(window.location.search).has('tracking')
   if (isPublic) return <><Suspense fallback={<PageLoader />}><PublicTracking shipmentId={activeShipmentId} onNavigate={navigate} /></Suspense><Toaster position="top-right" /></>

@@ -1,10 +1,10 @@
 import { itemLineInCurrency } from '../lib/pricing'
-import { businessToday } from '../lib/businessDate'
+import { businessToday, getBusinessTimeZone } from '../lib/businessDate'
 import { useRef, useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
 import { useAuthStore, canUser } from '../store/useAuthStore'
-import { CARGO_EXTRA_CHARGE_LABELS, CARGO_EXTRA_CHARGE_TYPES, DEFAULT_CHARGE_DIRECTION, formatAmount, paymentMethodOptions, shipmentStatusLabel, STATUS_ORDER } from '../types'
-import type { CargoExtraCharge, CargoExtraChargeType, ChargeDirection, CustomsType, Shipment, ShipmentStatus } from '../types'
+import { CARGO_EXTRA_CHARGE_LABELS, CARGO_EXTRA_CHARGE_TYPES, DEFAULT_CHARGE_DIRECTION, formatAmount, paymentMethodOptions, shipmentStatusLabel, STATUS_MILESTONES } from '../types'
+import type { CargoExtraCharge, CargoExtraChargeType, ChargeDirection, CustomsType, Shipment, ShipmentStatus, StatusEventType } from '../types'
 import { StatusBadge, PaymentBadge } from '../components/StatusBadge'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -17,7 +17,12 @@ import { allocatedQuantity, availableQuantity, formatPackingQuantity, shipmentPa
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
 import CustomerLink from '../components/CustomerLink'
-import { isCorrection, nextShipmentStatus, timelineState, validateStatusTransition } from '../lib/statusLifecycle'
+import { canCorrectStatus, isCorrection, milestoneFor, nextShipmentStatus, statusChoices, statusSide, timelineState, validateStatusTransition } from '../lib/statusLifecycle'
+import ReceiptFilePicker from '../components/ReceiptFilePicker'
+import PaymentReceiptButton from '../components/PaymentReceiptButton'
+import { noteWithReference } from '../lib/paymentReceipt'
+import ShareDocumentDialog, { ShareIcon } from '../components/ShareDocumentDialog'
+import { shipmentDocuments } from '../lib/shareableDocuments'
 import { shipmentFinancialSummary } from '../lib/accounting'
 import { shipmentWhatsappMessage, whatsappLink } from '../lib/whatsapp'
 import DeliveryConfirmationCard from '../components/DeliveryConfirmationCard'
@@ -32,7 +37,7 @@ export default function ShipmentDetail(props: Props) {
 }
 
 function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { shipment: Shipment }) {
-  const { customers, packingLists, packingAllocations, settings, expenses, addPayment, deletePayment, updateShipmentStatus, setShipmentHold, deleteShipment, refundPayment, voidShipment, unvoidShipment, getPaymentsForShipment, getExtraChargesForShipment, addCargoExtraCharge, updateCargoExtraCharge, deleteCargoExtraCharge } = useAppStore()
+  const { customers, packingLists, packingAllocations, settings, expenses, addPayment, attachPaymentReceipt, deletePayment, updateShipmentStatus, setShipmentHold, deleteShipment, refundPayment, voidShipment, unvoidShipment, getPaymentsForShipment, getExtraChargesForShipment, addCargoExtraCharge, updateCargoExtraCharge, deleteCargoExtraCharge } = useAppStore()
   const currentUser = useAuthStore(s => s.currentUser)
   const canDeleteShipment = canUser(currentUser, 'shipment.delete')
   const canVoidShipment = canUser(currentUser, 'shipment.void')
@@ -63,9 +68,12 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
   const [voidReason, setVoidReason] = useState('')
   const [voidBusy, setVoidBusy] = useState(false)
   const [qrModal, setQrModal] = useState(false)
+  const [shareOpen, setShareOpen] = useState<string | null>(null)
   const [itemQrCode, setItemQrCode] = useState<string | null>(null)
   const [stickerCopies, setStickerCopies] = useState(1)
-  const [payForm, setPayForm] = useState({ amount: '', method: 'Bank Transfer', date: businessToday(), note: '' })
+  const [payForm, setPayForm] = useState({ amount: '', method: 'Bank Transfer', date: businessToday(), note: '', reference: '' })
+  const [payReceiptFile, setPayReceiptFile] = useState<File | null>(null)
+  const [payReceiptError, setPayReceiptError] = useState('')
   const [payErrors, setPayErrors] = useState<Record<string, string>>({})
   const [paymentSaving, setPaymentSaving] = useState(false)
   const [paymentAttemptKey, setPaymentAttemptKey] = useState<string>(() => crypto.randomUUID())
@@ -128,14 +136,33 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
   const paidPct = invoiceTotal > 0 ? Math.min(100, Math.round((shipment.amountPaid / invoiceTotal) * 100)) : 0
   const packingSummary = shipmentPackingSummary(shipment.items, packingAllocations, packingLists)
   const nextStatus = nextShipmentStatus(shipment.status)
-  const canCorrect = currentUser?.role === 'Admin' || currentUser?.role === 'Manager'
-  const availableTransitions = canCorrect
-    ? STATUS_ORDER.filter(status => status !== shipment.status)
-    : nextStatus ? [nextStatus] : []
+  const canCorrect = canCorrectStatus(currentUser?.role)
+  const canChangeStatus = canUser(currentUser, 'shipment.update_status') && !shipment.voidedAt
+  const statusOptions = statusChoices(shipment.status, canCorrect)
+  const availableTransitions = [...statusOptions.next, ...statusOptions.corrections]
+
+  function openStatusChange() {
+    setStatusErrors({})
+    setStatusForm(form => ({ ...form, status: '', correctionReason: '' }))
+    setStatusModal(true)
+  }
+
+  function pickStatus(status: ShipmentStatus) {
+    const side = statusSide(status)
+    const suggested = side === 'origin' ? shipment.origin : shipment.destinationCity
+    setStatusErrors({})
+    setStatusForm(form => ({
+      ...form,
+      status,
+      location: form.location.trim() && form.status && statusSide(form.status) === side ? form.location : (suggested || form.location),
+    }))
+  }
 
   function openPaymentModal() {
     setPaymentAttemptKey(crypto.randomUUID())
     setPayErrors({})
+    setPayReceiptFile(null)
+    setPayReceiptError('')
     setPaymentModal(true)
   }
 
@@ -156,10 +183,18 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
         currency: invoiceCurrency,
         method: payForm.method,
         date: payForm.date,
-        note: payForm.note,
+        note: noteWithReference(payForm.note, payForm.reference),
         idempotencyKey: paymentAttemptKey,
       })
       toast.success(`Payment ${payment.receiptNumber} recorded!`)
+      if (payReceiptFile) {
+        try {
+          await attachPaymentReceipt(payment.id, payReceiptFile)
+          toast.success('Proof of payment attached.')
+        } catch (attachError) {
+          toast.error(`Payment was saved, but the receipt file was not attached: ${attachError instanceof Error ? attachError.message : 'upload failed'}. Use “Attach receipt” on the payment to try again.`, { duration: 8000 })
+        }
+      }
       // Re-fetch from the store instead of using the stale shipmentPayments closure
       // captured at render time (which predates this payment) — addPayment() already
       // committed the DB-confirmed row into the store before resolving, so this call
@@ -171,7 +206,8 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
         toast.error('Payment was saved, but the receipt could not be printed. Use the receipt row to try again.')
       }
       setPaymentModal(false)
-      setPayForm({ amount: '', method: 'Bank Transfer', date: businessToday(), note: '' })
+      setPayForm({ amount: '', method: 'Bank Transfer', date: businessToday(), note: '', reference: '' })
+      setPayReceiptFile(null)
       setPayErrors({})
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to record payment.')
@@ -439,6 +475,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
             <button onClick={() => setEditModal(true)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><EditIcon /> Edit Shipment</button>
           )}
           <button onClick={() => { void generateInvoicePDF(shipment, customer, shipmentPayments, settings, shipmentExtraCharges, 'download').catch(() => toast.error('Invoice could not be generated. Please try again.')) }} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><PrintIcon /> Print Invoice</button>
+          <button onClick={() => setShareOpen('inv')} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><ShareIcon /> Share Documents</button>
           {balance > 0 && (
             <button onClick={openPaymentModal} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-cargo-500 px-3 text-xs font-semibold text-white">
               <PlusCircleIcon /> Record Payment
@@ -448,7 +485,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
           <button onClick={handlePrintReceipt} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><PrintIcon /> Print Receipt</button>
           {whatsappHref && <a href={whatsappHref} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">WhatsApp Customer</a>}
           {shipment.items.length > 0 && <button onClick={handlePrintAllItemStickers} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><PrintIcon /> Print All {shipment.items.length} Stickers</button>}
-          <button onClick={() => setStatusModal(true)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><EditIcon /> Update Status</button>
+          {canChangeStatus && <button onClick={openStatusChange} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><EditIcon /> Update Status</button>}
           <button onClick={() => setHoldModal(true)} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold ${shipment.isOnHold ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50' : 'border-red-200 text-red-600 hover:bg-red-50'}`}>{shipment.isOnHold ? 'Release Hold' : 'Place On Hold'}</button>
           <button onClick={() => setQrModal(true)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><QrIcon /> QR Code</button>
           <button onClick={() => onNavigate('public-tracking', shipmentId)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50 sm:ml-auto"><ExternalIcon /> Customer View</button>
@@ -629,13 +666,15 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
                   <div className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Payment History</div>
                   <div className="space-y-2">
                     {shipmentPayments.map(p => (
-                      <div key={p.id} className="flex items-start justify-between text-xs p-2.5 bg-white border border-slate-100 rounded-lg group">
-                        <div>
+                      <div key={p.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-xs p-2.5 bg-white border border-slate-100 rounded-lg group">
+                        <div className="min-w-[9rem]">
                           <div className="font-mono font-semibold text-navy-700">{p.receiptNumber}</div>
                           <div className="text-slate-400 mt-0.5">{p.date} · {p.method}</div>
                           {p.note && <div className="text-slate-500 mt-0.5">{p.note}</div>}
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                          <PaymentReceiptButton payment={p} compact />
+                          <button type="button" onClick={() => setShareOpen(`rct-${p.id}`)} title="Share this receipt by email or WhatsApp" className="inline-flex min-h-9 items-center gap-1 rounded px-2 text-[11px] font-semibold text-navy-700 hover:bg-navy-50"><ShareIcon /> Share</button>
                           <span className="font-semibold text-emerald-700 tabular whitespace-nowrap">{formatAmount(p.amount, p.currency)}</span>
                           {(p.status === 'REFUNDED' || p.status === 'VOIDED') && (
                             <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${p.status === 'REFUNDED' ? 'bg-amber-100 text-amber-700' : 'bg-slate-200 text-slate-600'}`}>{p.status}</span>
@@ -667,51 +706,70 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
         <div>
           {shipment.status === 'DELIVERED' && <div className="mb-4"><DeliveryConfirmationCard shipmentId={shipment.id} /></div>}
           <PanelCard title="Status & Audit Timeline" icon={<TimelineIcon />}>
-            <div className="mb-5">
-              <div className="flex flex-wrap gap-1 mb-3">
-                {STATUS_ORDER.map(s => {
-                  const state = timelineState(shipment.status, s)
-                  const isDone = state === 'complete'
-                  const isCurrent = state === 'current'
-                  return (
-                    <div key={s} className={`flex-1 min-w-[60px] text-center text-[10px] py-1 rounded font-medium transition-colors ${isCurrent ? 'text-white' : isDone ? 'bg-navy-100 text-navy-700' : 'bg-slate-100 text-slate-400'}`}
-                      style={isCurrent ? { backgroundColor: 'var(--kml-navy)' } : undefined}>
-                      {shipmentStatusLabel(s)}
-                    </div>
-                  )
-                })}
-                {shipment.isOnHold && (
-                  <div className="flex-1 min-w-[60px] text-center text-[10px] py-1 rounded font-medium bg-red-100 text-red-700">On Hold</div>
-                )}
-              </div>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-500">Current status</span>
+              {canChangeStatus ? (
+                <button type="button" onClick={openStatusChange} title="Click to change the status" aria-label={`Change status (now ${shipmentStatusLabel(shipment.status)})`}
+                  className="group inline-flex items-center gap-1 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-navy-400" data-testid="timeline-status-button">
+                  <StatusBadge status={shipment.status} size="md" />
+                  <span className="inline-flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-navy-700 group-hover:bg-navy-50"><EditIcon /> Change</span>
+                </button>
+              ) : <StatusBadge status={shipment.status} size="md" />}
+              {shipment.isOnHold && <span className="inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-bold text-red-700 ring-1 ring-red-200">On Hold</span>}
+              {shipment.voidedAt && <span className="inline-flex rounded-full bg-slate-800 px-2.5 py-1 text-xs font-bold text-white">Cancelled</span>}
             </div>
-            <div className="space-y-0">
-              {[...shipment.statusHistory].reverse().map((event, i) => (
-                <div key={i} className="flex gap-3 relative">
-                  <div className="flex flex-col items-center">
-                    <div className={`size-2.5 rounded-full mt-1.5 flex-shrink-0 ring-2 ring-white ${getStatusDot(event.status)}`} />
-                    {i < shipment.statusHistory.length - 1 && <div className="w-px flex-1 bg-slate-200 my-1" />}
+            <div className="mb-5 flex flex-wrap gap-1">
+              {STATUS_MILESTONES.map(s => {
+                const state = timelineState(milestoneFor(shipment.status), s)
+                const isCurrent = state === 'current'
+                const isDone = state === 'complete'
+                return (
+                  <div key={s} className={`flex-1 min-w-[60px] text-center text-[10px] py-1 rounded font-medium transition-colors ${isCurrent ? 'text-white' : isDone ? 'bg-navy-100 text-navy-700' : 'bg-slate-100 text-slate-400'}`}
+                    style={isCurrent ? { backgroundColor: 'var(--kml-navy)' } : undefined}>
+                    {shipmentStatusLabel(s)}
                   </div>
-                  <div className="pb-4 flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <StatusBadge status={event.status} size="sm" />
-                      {!event.isPublic && <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-medium">Internal</span>}
-                    </div>
-                    {event.note && <div className="text-xs text-slate-700 mt-1">{event.note}</div>}
-                    {event.internalNote && <div className="mt-1 rounded bg-slate-100 px-2 py-1 text-xs text-slate-600"><span className="font-semibold">Internal:</span> {event.internalNote}</div>}
-                    {event.isCorrection && <div className="mt-1 text-[10px] font-semibold text-amber-700">Correction: {event.correctionReason}</div>}
-                    <div className="flex gap-2 mt-1 text-[10px] text-slate-400 flex-wrap">
-                      <span>{event.location}</span><span>·</span><span>{event.timestamp}</span><span>·</span><span>{event.staff}</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
+            <ol className="space-y-0" aria-label="Status and audit history">
+              {[...shipment.statusHistory].reverse().map((event, i) => {
+                const kind = event.eventType ?? 'STATUS'
+                return (
+                  <li key={event.id ?? i} className="flex gap-3 relative">
+                    <div className="flex flex-col items-center">
+                      <div className={`size-2.5 rounded-full mt-1.5 flex-shrink-0 ring-2 ring-white ${kind === 'STATUS' ? getStatusDot(event.status) : EVENT_DOTS[kind]}`} />
+                      {i < shipment.statusHistory.length - 1 && <div className="w-px flex-1 bg-slate-200 my-1" />}
+                    </div>
+                    <div className="pb-4 flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {kind === 'STATUS'
+                          ? <StatusBadge status={event.status} size="sm" />
+                          : <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${EVENT_STYLES[kind]}`}>{EVENT_LABELS[kind]}</span>}
+                        {kind === 'STATUS' && event.previousStatus && event.previousStatus !== event.status && <span className="text-[10px] text-slate-500">from {shipmentStatusLabel(event.previousStatus)}</span>}
+                        {kind === 'STATUS' && !event.isPublic && <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-medium">Internal</span>}
+                      </div>
+                      {event.note && <div className="text-xs text-slate-700 mt-1">{event.note}</div>}
+                      {event.internalNote && <div className="mt-1 rounded bg-slate-100 px-2 py-1 text-xs text-slate-600"><span className="font-semibold">{kind === 'STATUS' ? 'Internal' : 'Reason'}:</span> {event.internalNote}</div>}
+                      {event.isCorrection && <div className="mt-1 text-[10px] font-semibold text-amber-700">Correction: {event.correctionReason}</div>}
+                      <div className="flex gap-2 mt-1 text-[10px] text-slate-400 flex-wrap">
+                        {event.location && <><span>{event.location}</span><span>·</span></>}
+                        <time dateTime={event.timestamp}>{formatEventTime(event.timestamp)}</time>
+                        {event.staff && <><span>·</span><span className="font-medium text-slate-500">{event.staff}</span></>}
+                      </div>
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
           </PanelCard>
         </div>
       </div>
 
       {editModal && <EditShipmentModal shipment={shipment} onClose={() => setEditModal(false)} />}
+      {shareOpen && (
+        <ShareDocumentDialog open onClose={() => setShareOpen(null)} initialKey={shareOpen === 'inv' ? `inv-${shipment.id}` : shareOpen}
+          documents={shipmentDocuments({ shipment, customer, payments: shipmentPayments, settings, charges: shipmentExtraCharges })} />
+      )}
 
       {/* Record Payment Modal */}
       <Modal open={paymentModal} onClose={() => { if (!paymentSaving) { setPaymentModal(false); setPayErrors({}) } }} title="Record Payment">
@@ -723,11 +781,17 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
               className={`w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 ${payErrors.amount ? 'border-red-300' : 'border-slate-200'}`} />
             {payErrors.amount && <p className="text-xs text-red-500 mt-0.5">{payErrors.amount}</p>}
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Payment Method</label>
-            <select value={payForm.method} onChange={e => setPayForm(f => ({ ...f, method: e.target.value }))} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none">
-              {paymentMethodOptions(settings).map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">Currency</label>
+              <input value={invoiceCurrency} disabled title="Payments are recorded in the invoice currency" className="form-input bg-slate-50" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">Payment Method</label>
+              <select value={payForm.method} onChange={e => setPayForm(f => ({ ...f, method: e.target.value }))} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none">
+                {paymentMethodOptions(settings).map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-500 mb-1">Payment Date <span className="text-red-500">*</span></label>
@@ -737,6 +801,11 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
             <label className="block text-xs font-medium text-slate-500 mb-1">Note (optional)</label>
             <input type="text" value={payForm.note} onChange={e => setPayForm(f => ({ ...f, note: e.target.value }))} placeholder="e.g. Balance payment" className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none" />
           </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Transaction Reference (optional)</label>
+            <input type="text" value={payForm.reference} onChange={e => setPayForm(f => ({ ...f, reference: e.target.value }))} placeholder="e.g. M-Pesa or bank reference" className="form-input" />
+          </div>
+          <ReceiptFilePicker file={payReceiptFile} onChange={setPayReceiptFile} error={payReceiptError} onError={setPayReceiptError} disabled={paymentSaving} />
           <div className="flex gap-2 pt-1">
             <button onClick={() => { setPaymentModal(false); setPayErrors({}) }} disabled={paymentSaving} className="flex-1 px-4 py-2 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
             <button onClick={handlePaymentSave} disabled={paymentSaving} className="flex-1 px-4 py-2 text-sm font-semibold text-white rounded-lg disabled:cursor-not-allowed disabled:opacity-60" style={{ backgroundColor: 'var(--kml-primary)' }}>{paymentSaving ? 'Recording…' : 'Record & Print Receipt'}</button>
@@ -764,7 +833,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
       </Modal>
 
       {/* Update Status Modal */}
-      <Modal open={statusModal} onClose={() => { if (!statusSaving) { setStatusModal(false); setStatusErrors({}) } }} title="Update Shipment Status">
+      <Modal open={statusModal} onClose={() => { if (!statusSaving) { setStatusModal(false); setStatusErrors({}) } }} title="Change Shipment Status">
         <div className="space-y-3">
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
             <div className="text-slate-400">Current Status</div>
@@ -772,15 +841,38 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
             {nextStatus && <div className="mt-2 text-slate-500">Next logical stage: <span className="font-semibold text-navy-700">{shipmentStatusLabel(nextStatus)}</span></div>}
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">New Status <span className="text-red-500">*</span></label>
-            <select value={statusForm.status} onChange={e => setStatusForm(f => ({ ...f, status: e.target.value as ShipmentStatus }))}
-              className={`w-full border rounded-lg px-3 py-2 text-sm focus:outline-none ${statusErrors.status ? 'border-red-300' : 'border-slate-200'}`}>
-              <option value="">Select new status…</option>
-              {availableTransitions.map(status => <option key={status} value={status}>{shipmentStatusLabel(status)}</option>)}
-            </select>
-            {statusErrors.status && <p className="text-xs text-red-500 mt-0.5">{statusErrors.status}</p>}
+            <div className="mb-1.5 text-xs font-medium text-slate-500">New Status <span className="text-red-500">*</span></div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="New status">
+              {statusOptions.next.map(status => (
+                <StatusChoice key={status} status={status} selected={statusForm.status === status} onPick={pickStatus} />
+              ))}
+            </div>
+            {statusOptions.corrections.length > 0 && (
+              <details className="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2" open={Boolean(statusForm.status && isCorrection(shipment.status, statusForm.status))}>
+                <summary className="cursor-pointer text-xs font-semibold text-amber-800">Correct the status (skip or go back) — Admin / Manager</summary>
+                <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="Status correction">
+                  {statusOptions.corrections.map(status => (
+                    <StatusChoice key={status} status={status} selected={statusForm.status === status} onPick={pickStatus} />
+                  ))}
+                </div>
+              </details>
+            )}
+            {statusErrors.status && <p className="text-xs text-red-500 mt-1">{statusErrors.status}</p>}
             {availableTransitions.length === 0 && <p className="text-xs text-slate-400 mt-1">No further status transitions available.</p>}
+            <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+              <button type="button" onClick={() => { setStatusModal(false); setHoldModal(true) }}
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold ${shipment.isOnHold ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50' : 'border-red-200 text-red-600 hover:bg-red-50'}`}>
+                <PauseIcon /> {shipment.isOnHold ? 'Release Hold' : 'On Hold'}
+              </button>
+              {canVoidShipment && (
+                <button type="button" onClick={() => { setStatusModal(false); setVoidModal(true) }}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  <BanIcon /> Cancelled
+                </button>
+              )}
+            </div>
           </div>
+          {statusForm.status && <>
           <div>
             <label className="block text-xs font-medium text-slate-500 mb-1">Location <span className="text-red-500">*</span></label>
             <input value={statusForm.location} onChange={e => setStatusForm(f => ({ ...f, location: e.target.value }))} placeholder="e.g. Dubai Airport, Dar es Salaam Port"
@@ -788,17 +880,18 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
             {statusErrors.location && <p className="text-xs text-red-500 mt-0.5">{statusErrors.location}</p>}
           </div>
           {statusForm.status === 'DISPATCHED' && <div><label className="block text-xs font-medium text-slate-500 mb-1">Dispatch Reference</label><input value={statusForm.dispatchReference} onChange={event => setStatusForm(form => ({ ...form, dispatchReference: event.target.value }))} placeholder={shipment.shipmentType === 'Air Cargo' ? 'Airway Bill / Flight Reference' : 'Container / Bill of Lading Reference'} className="form-input" /></div>}
-          {statusForm.status === 'IN_CUSTOMS' && <div className="grid gap-3 sm:grid-cols-2"><div><label className="block text-xs font-medium text-slate-500 mb-1">Customs Type *</label><select value={statusForm.customsType} onChange={event => setStatusForm(form => ({ ...form, customsType: event.target.value as CustomsType }))} className={`form-input ${statusErrors.customsType ? 'border-red-300' : ''}`}><option value="">Select type…</option><option value="AIRPORT">Airport</option><option value="SEA_PORT">Sea Port</option></select>{statusErrors.customsType && <p className="mt-1 text-xs text-red-500">{statusErrors.customsType}</p>}</div><div><label className="block text-xs font-medium text-slate-500 mb-1">Customs Location</label><input value={statusForm.customsLocation} onChange={event => setStatusForm(form => ({ ...form, customsLocation: event.target.value }))} placeholder="Airport or port name" className="form-input" /></div></div>}
-          {statusForm.status === 'DELIVERED' && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><div className="mb-3 text-xs font-bold uppercase tracking-wide text-emerald-800">Delivery Confirmation</div><div className="grid gap-3 sm:grid-cols-2"><div><label className="block text-xs font-medium text-slate-600 mb-1">Recipient Name *</label><input value={statusForm.recipientName} onChange={event => setStatusForm(form => ({ ...form, recipientName: event.target.value }))} className={`form-input ${statusErrors.recipientName ? 'border-red-300' : ''}`} />{statusErrors.recipientName && <p className="mt-1 text-xs text-red-500">{statusErrors.recipientName}</p>}</div><div><label className="block text-xs font-medium text-slate-600 mb-1">Recipient Phone</label><input value={statusForm.recipientPhone} onChange={event => setStatusForm(form => ({ ...form, recipientPhone: event.target.value }))} className="form-input" /></div><div><label className="block text-xs font-medium text-slate-600 mb-1">Collection / Delivery Date *</label><input type="datetime-local" value={statusForm.deliveredAt} onChange={event => setStatusForm(form => ({ ...form, deliveredAt: event.target.value }))} className={`form-input ${statusErrors.deliveredAt ? 'border-red-300' : ''}`} />{statusErrors.deliveredAt && <p className="mt-1 text-xs text-red-500">{statusErrors.deliveredAt}</p>}</div><div><label className="block text-xs font-medium text-slate-600 mb-1">Released By</label><input value={currentUser?.name || ''} disabled className="form-input bg-white/70" /></div></div><label className="mt-3 block text-xs font-medium text-slate-600 mb-1">Delivery Notes</label><textarea value={statusForm.deliveryNotes} onChange={event => setStatusForm(form => ({ ...form, deliveryNotes: event.target.value }))} rows={2} className="form-input resize-none" /></div>}
+          {statusForm.status === 'IN_CUSTOMS' && <div className="grid gap-3 sm:grid-cols-2"><div><label className="block text-xs font-medium text-slate-500 mb-1">Customs Type *</label><select aria-label="Customs Type" value={statusForm.customsType} onChange={event => setStatusForm(form => ({ ...form, customsType: event.target.value as CustomsType }))} className={`form-input ${statusErrors.customsType ? 'border-red-300' : ''}`}><option value="">Select type…</option><option value="AIRPORT">Airport</option><option value="SEA_PORT">Sea Port</option></select>{statusErrors.customsType && <p className="mt-1 text-xs text-red-500">{statusErrors.customsType}</p>}</div><div><label className="block text-xs font-medium text-slate-500 mb-1">Customs Location</label><input value={statusForm.customsLocation} onChange={event => setStatusForm(form => ({ ...form, customsLocation: event.target.value }))} placeholder="Airport or port name" className="form-input" /></div></div>}
+          {statusForm.status === 'DELIVERED' && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><div className="mb-3 text-xs font-bold uppercase tracking-wide text-emerald-800">Delivery Confirmation</div><div className="grid gap-3 sm:grid-cols-2"><div><label className="block text-xs font-medium text-slate-600 mb-1">Recipient Name *</label><input aria-label="Recipient Name" value={statusForm.recipientName} onChange={event => setStatusForm(form => ({ ...form, recipientName: event.target.value }))} className={`form-input ${statusErrors.recipientName ? 'border-red-300' : ''}`} />{statusErrors.recipientName && <p className="mt-1 text-xs text-red-500">{statusErrors.recipientName}</p>}</div><div><label className="block text-xs font-medium text-slate-600 mb-1">Recipient Phone</label><input value={statusForm.recipientPhone} onChange={event => setStatusForm(form => ({ ...form, recipientPhone: event.target.value }))} className="form-input" /></div><div><label className="block text-xs font-medium text-slate-600 mb-1">Collection / Delivery Date *</label><input type="datetime-local" value={statusForm.deliveredAt} onChange={event => setStatusForm(form => ({ ...form, deliveredAt: event.target.value }))} className={`form-input ${statusErrors.deliveredAt ? 'border-red-300' : ''}`} />{statusErrors.deliveredAt && <p className="mt-1 text-xs text-red-500">{statusErrors.deliveredAt}</p>}</div><div><label className="block text-xs font-medium text-slate-600 mb-1">Released By</label><input value={currentUser?.name || ''} disabled className="form-input bg-white/70" /></div></div><label className="mt-3 block text-xs font-medium text-slate-600 mb-1">Delivery Notes</label><textarea value={statusForm.deliveryNotes} onChange={event => setStatusForm(form => ({ ...form, deliveryNotes: event.target.value }))} rows={2} className="form-input resize-none" /></div>}
           <div>
             <label className="block text-xs font-medium text-slate-500 mb-1">Customer Tracking Note</label>
             <textarea value={statusForm.publicNote} onChange={event => setStatusForm(form => ({ ...form, publicNote: event.target.value }))} rows={2} placeholder="Safe update visible to the customer" className="form-input resize-none" />
           </div>
           <div><label className="block text-xs font-medium text-slate-500 mb-1">Internal Note</label><textarea value={statusForm.internalNote} onChange={event => setStatusForm(form => ({ ...form, internalNote: event.target.value }))} rows={2} placeholder="Staff-only note; never shown publicly" className="form-input resize-none" /></div>
           {statusForm.status && isCorrection(shipment.status, statusForm.status) && <div><label className="block text-xs font-semibold text-amber-700 mb-1">Reason for Status Correction *</label><textarea value={statusForm.correctionReason} onChange={event => setStatusForm(form => ({ ...form, correctionReason: event.target.value }))} rows={2} className={`form-input resize-none ${statusErrors.correctionReason ? 'border-red-300' : 'border-amber-300'}`} />{statusErrors.correctionReason && <p className="mt-1 text-xs text-red-500">{statusErrors.correctionReason}</p>}</div>}
+          </>}
           <div className="flex gap-2 pt-1">
             <button onClick={() => { setStatusModal(false); setStatusErrors({}) }} disabled={statusSaving} className="flex-1 py-2 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-            <button onClick={handleStatusUpdate} disabled={statusSaving || availableTransitions.length === 0} className="flex-1 py-2 text-sm font-semibold text-white rounded-lg disabled:opacity-40" style={{ backgroundColor: 'var(--kml-navy)' }}>{statusSaving ? 'Updating…' : 'Update Status'}</button>
+            <button onClick={handleStatusUpdate} disabled={statusSaving || !statusForm.status} className="flex-1 py-2 text-sm font-semibold text-white rounded-lg disabled:opacity-40" style={{ backgroundColor: 'var(--kml-navy)' }}>{statusSaving ? 'Updating…' : 'Update Status'}</button>
           </div>
         </div>
       </Modal>
@@ -898,9 +991,9 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
         </div>
       </Modal>
 
-      <Modal open={voidModal} onClose={() => !voidBusy && setVoidModal(false)} title="Void Shipment">
+      <Modal open={voidModal} onClose={() => !voidBusy && setVoidModal(false)} title="Cancel (Void) Shipment">
         <div className="space-y-4">
-          <p className="text-sm text-slate-600">This shipment has payments, an invoice or a journal entry on file, so it can't be deleted. Voiding keeps every record intact (payments, invoice, accounting) and marks it canceled — an Admin can restore it anytime.</p>
+          <p className="text-sm text-slate-600">Cancelling marks the shipment Cancelled in the timeline. Voiding keeps every record intact (payments, invoice, accounting) and marks it canceled — an Admin can restore it anytime.</p>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">Reason *</label>
             <textarea value={voidReason} onChange={event => setVoidReason(event.target.value)} rows={3} className="form-input resize-none" placeholder="Why is this shipment being voided?" />
@@ -925,9 +1018,45 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
 }
 
 function getStatusDot(status: ShipmentStatus) {
-  const map: Record<ShipmentStatus, string> = { RECEIVED: 'bg-blue-500', PACKED: 'bg-amber-400', DISPATCHED: 'bg-orange-500', ON_TRANSIT: 'bg-sky-500', IN_CUSTOMS: 'bg-violet-500', ARRIVED: 'bg-emerald-500', DELIVERED: 'bg-green-600' }
+  const map: Record<ShipmentStatus, string> = {
+    CREATED: 'bg-slate-400', RECEIVED: 'bg-blue-500', PROCESSING: 'bg-indigo-500', READY_FOR_PACKING: 'bg-yellow-500',
+    PACKED: 'bg-amber-400', DISPATCHED: 'bg-orange-500', ON_TRANSIT: 'bg-sky-500', IN_CUSTOMS: 'bg-violet-500',
+    CUSTOMS_CLEARED: 'bg-purple-500', ARRIVED: 'bg-emerald-500', READY_FOR_DELIVERY: 'bg-teal-500',
+    OUT_FOR_DELIVERY: 'bg-cyan-500', DELIVERED: 'bg-green-600',
+  }
   return map[status] || 'bg-slate-400'
 }
+
+type FlagEvent = Exclude<StatusEventType, 'STATUS'>
+const EVENT_LABELS: Record<FlagEvent, string> = { HOLD_APPLIED: 'Placed On Hold', HOLD_RELEASED: 'Hold Released', CANCELLED: 'Cancelled', RESTORED: 'Restored' }
+const EVENT_STYLES: Record<FlagEvent, string> = {
+  HOLD_APPLIED: 'bg-red-50 text-red-700 ring-red-200', HOLD_RELEASED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  CANCELLED: 'bg-slate-800 text-white ring-slate-900', RESTORED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+}
+const EVENT_DOTS: Record<FlagEvent, string> = { HOLD_APPLIED: 'bg-red-500', HOLD_RELEASED: 'bg-emerald-500', CANCELLED: 'bg-slate-800', RESTORED: 'bg-emerald-500' }
+
+/** Exact date and time in the company time zone, e.g. "16 Dec 2026, 14:05:09". */
+function formatEventTime(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: getBusinessTimeZone(), day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).format(date)
+}
+
+function StatusChoice({ status, selected, onPick }: { status: ShipmentStatus; selected: boolean; onPick: (status: ShipmentStatus) => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={selected} onClick={() => onPick(status)}
+      className={`flex min-h-11 items-center gap-2 rounded-lg border px-3 text-left text-sm transition-colors ${selected ? 'border-navy-500 bg-navy-50 font-semibold text-navy-800 ring-1 ring-navy-400' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+      <span className={`size-2.5 flex-shrink-0 rounded-full ${getStatusDot(status)}`} />
+      {shipmentStatusLabel(status)}
+    </button>
+  )
+}
+
+const PauseIcon = () => <svg className="size-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+const BanIcon = () => <svg className="size-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>
 
 function PanelCard({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (

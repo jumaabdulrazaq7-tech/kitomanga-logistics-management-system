@@ -1,13 +1,22 @@
 import { BRAND, DEFAULT_DOCUMENT_PREFIXES } from '../config/brand.ts'
 
 export type ShipmentStatus =
+  | 'CREATED'
   | 'RECEIVED'
+  | 'PROCESSING'
+  | 'READY_FOR_PACKING'
   | 'PACKED'
   | 'DISPATCHED'
   | 'ON_TRANSIT'
   | 'IN_CUSTOMS'
+  | 'CUSTOMS_CLEARED'
   | 'ARRIVED'
+  | 'READY_FOR_DELIVERY'
+  | 'OUT_FOR_DELIVERY'
   | 'DELIVERED'
+
+/** Timeline entries that are not a status change (hold flag, cancel/void). */
+export type StatusEventType = 'STATUS' | 'HOLD_APPLIED' | 'HOLD_RELEASED' | 'CANCELLED' | 'RESTORED'
 
 export type PaymentStatus = 'Unpaid' | 'Partially Paid' | 'Paid'
 export type Currency = 'TZS' | 'USD' | 'AED'
@@ -67,8 +76,19 @@ export interface Customer {
   updatedAt: string
 }
 
+/** Proof of payment attached to a payment (file in the private payment-receipts bucket). */
+export interface PaymentReceiptFile {
+  storagePath: string
+  fileName: string
+  mimeType: string
+  sizeBytes: number
+  uploadedByName: string
+  uploadedAt: string
+}
+
 export interface PaymentRecord {
   id: string
+  receipt?: PaymentReceiptFile
   receiptNumber: string
   /** Null once the shipment it was recorded against has been deleted via
    *  "Delete Shipment & Keep Financial Record" — the payment itself is
@@ -121,6 +141,8 @@ export interface PaymentRefund {
 }
 
 export interface StatusEvent {
+  id?: string
+  eventType?: StatusEventType
   status: ShipmentStatus
   previousStatus?: ShipmentStatus
   location?: string
@@ -514,6 +536,8 @@ export interface CompanySettings {
   customerPrefix: string
   /** IANA zone used for the YYYYMMDD part of document numbers. */
   documentNumberTimezone: string
+  /** How long a shared document link works (hours, 1–720). */
+  documentShareExpiryHours: number
   paymentMethods: string[]
   branches: CompanyBranch[]
   notifyCustomerOnStatusChange: boolean
@@ -582,6 +606,7 @@ export const DEFAULT_SETTINGS: CompanySettings = {
   grnPrefix: DEFAULT_DOCUMENT_PREFIXES.grn,
   customerPrefix: DEFAULT_DOCUMENT_PREFIXES.customer,
   documentNumberTimezone: 'Asia/Dubai',
+  documentShareExpiryHours: 72,
   primaryColor: BRAND.colors.primary,
   secondaryColor: BRAND.colors.secondary,
   accentColor: BRAND.colors.navy,
@@ -614,23 +639,45 @@ export function getPaymentStatus(amountPaid: number, totalAmount: number): Payme
   return 'Partially Paid'
 }
 
+/** Every status, in lifecycle order (same order as shipment_status_rank() in the database). */
 export const STATUS_ORDER: ShipmentStatus[] = [
+  'CREATED','RECEIVED','PROCESSING','READY_FOR_PACKING','PACKED',
+  'DISPATCHED','ON_TRANSIT','IN_CUSTOMS','CUSTOMS_CLEARED','ARRIVED',
+  'READY_FOR_DELIVERY','OUT_FOR_DELIVERY','DELIVERED',
+]
+
+/**
+ * The seven main milestones. The other statuses are optional steps between
+ * them: staff may use or skip them, but skipping a milestone (or going back)
+ * is a correction for an Admin or Manager.
+ */
+export const STATUS_MILESTONES: ShipmentStatus[] = [
   'RECEIVED','PACKED','DISPATCHED','ON_TRANSIT',
   'IN_CUSTOMS','ARRIVED','DELIVERED',
 ]
 
 export const STATUS_LABELS: Record<ShipmentStatus, string> = {
+  CREATED: 'Shipment Created',
   RECEIVED: 'Received at Dubai Office',
+  PROCESSING: 'Processing',
+  READY_FOR_PACKING: 'Ready for Packing',
   PACKED: 'Packed for Dispatch',
   DISPATCHED: 'Dispatched from Dubai',
   ON_TRANSIT: 'On Transit to Tanzania',
   IN_CUSTOMS: 'In Customs',
+  CUSTOMS_CLEARED: 'Customs Cleared',
   ARRIVED: 'Arrived at Tanzania Office',
+  READY_FOR_DELIVERY: 'Ready for Delivery',
+  OUT_FOR_DELIVERY: 'Out for Delivery',
   DELIVERED: 'Delivered',
 }
 
+export function statusRank(status: ShipmentStatus): number {
+  return STATUS_ORDER.indexOf(status)
+}
+
 export function shipmentStatusLabel(status: ShipmentStatus): string {
-  return STATUS_LABELS[status]
+  return STATUS_LABELS[status] ?? status
 }
 
 // ---------------------------------------------------------------------------
