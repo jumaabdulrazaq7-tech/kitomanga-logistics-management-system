@@ -77,6 +77,17 @@ async function fetchProfile(userId: string): Promise<User | null> {
   return mapProfile(data as StaffProfileRow)
 }
 
+// Login/logout history (staff_login_events). Never blocks signing in or out.
+async function recordSessionEvent(event: 'LOGIN' | 'LOGOUT'): Promise<void> {
+  try {
+    const userAgent = typeof navigator === 'undefined' ? null : navigator.userAgent
+    const { error } = await supabase.rpc('record_staff_session_event', { p_event: event, p_user_agent: userAgent })
+    if (error) console.warn('[auth] session event not recorded:', error.message)
+  } catch (error) {
+    console.warn('[auth] session event not recorded:', error)
+  }
+}
+
 async function functionError(error: unknown, data: unknown, fallback: string): Promise<Error> {
   if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
     return new Error(data.error)
@@ -175,10 +186,12 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       return { success: false, error: 'Your account is disabled. Please contact your administrator.' }
     }
     set({ currentUser: profile, isAuthenticated: true })
+    await recordSessionEvent('LOGIN')
     return { success: true }
   },
 
   logout: async () => {
+    await recordSessionEvent('LOGOUT')
     await supabase.auth.signOut({ scope: 'local' })
     set({ currentUser: null, isAuthenticated: false, users: [] })
   },

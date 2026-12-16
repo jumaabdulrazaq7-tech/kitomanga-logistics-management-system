@@ -46,9 +46,13 @@ try {
   await as(staff, 'authenticated')
   await move(id, 'PROCESSING')
   await move(id, 'READY_FOR_PACKING', { internalNote: 'Waiting for boxes' })
-  await assert.rejects(() => move(id, 'RECEIVED'), /Only an Admin or Manager/)
-  await assert.rejects(() => move(id, 'DISPATCHED'), /Only an Admin or Manager/)
-  pass('staff can move through optional steps; going back or skipping a milestone is refused')
+  await assert.rejects(() => move(id, 'RECEIVED'), /Reason for status correction/)
+  await assert.rejects(() => move(id, 'DISPATCHED'), /Reason for status correction/)
+  await move(id, 'RECEIVED', { reason: 'Picked the wrong step' })
+  const [back] = await sql("select is_correction, changed_by_name from public.shipment_status_history where shipment_id=$1 and new_status='RECEIVED' and is_correction", [id])
+  assert.equal(back.is_correction, true)
+  assert.equal(back.changed_by_name, 'Sefu Staff')
+  pass('staff can move through optional steps; going back or skipping a milestone needs a reason, and staff can do it with one')
 
   await as(admin, 'authenticated')
   await assert.rejects(() => move(id, 'ON_TRANSIT'), /Reason for status correction/)
@@ -65,7 +69,7 @@ try {
   assert.ok(Math.abs(new Date(inCustoms.changed_at).getTime() - before) < 60_000)
   pass('In Transit -> In Customs records previous and new status, the user, the exact time and the notes')
 
-  await assert.rejects(() => move(id, 'READY_FOR_DELIVERY'), /Only an Admin or Manager/)
+  await assert.rejects(() => move(id, 'READY_FOR_DELIVERY'), /Reason for status correction/)
   await move(id, 'CUSTOMS_CLEARED')
   await move(id, 'ARRIVED')
   await move(id, 'OUT_FOR_DELIVERY')
@@ -77,7 +81,7 @@ try {
   pass('customs cleared -> arrived -> out for delivery -> delivered works and delivery is confirmed')
 
   const timeline = await sql(`select previous_status, new_status from public.shipment_status_history where shipment_id=$1 order by changed_at, id`, [id])
-  assert.deepEqual(timeline.map(row => row.new_status), ['RECEIVED', 'PROCESSING', 'READY_FOR_PACKING', 'ON_TRANSIT', 'IN_CUSTOMS', 'CUSTOMS_CLEARED', 'ARRIVED', 'OUT_FOR_DELIVERY', 'DELIVERED'])
+  assert.deepEqual(timeline.map(row => row.new_status), ['RECEIVED', 'PROCESSING', 'READY_FOR_PACKING', 'RECEIVED', 'ON_TRANSIT', 'IN_CUSTOMS', 'CUSTOMS_CLEARED', 'ARRIVED', 'OUT_FOR_DELIVERY', 'DELIVERED'])
   pass('the timeline lists every change in order')
 
   // Hold and cancel events

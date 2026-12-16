@@ -12,9 +12,9 @@ test('shipment lifecycle follows the seven required stages exactly', () => {
   assert.equal(nextShipmentStatus('DELIVERED'), null)
 })
 
-test('normal operations staff cannot skip a stage', () => {
-  const errors = validateStatusTransition('RECEIVED', { status: 'DISPATCHED', location: 'Dubai' }, 'Operations Staff')
-  assert.ok(errors.some(error => error.includes('Admin or Manager')))
+test('any staff member can skip a stage when they give a reason', () => {
+  assert.ok(validateStatusTransition('RECEIVED', { status: 'DISPATCHED', location: 'Dubai' }, 'Staff').some(error => error.includes('Reason')))
+  assert.deepEqual(validateStatusTransition('RECEIVED', { status: 'DISPATCHED', location: 'Dubai', correctionReason: 'Packed at the warehouse' }, 'Staff'), [])
 })
 
 test('manager correction requires a reason', () => {
