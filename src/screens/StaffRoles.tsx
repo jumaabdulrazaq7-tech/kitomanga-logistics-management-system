@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { useAuthStore, canAccess } from '../store/useAuthStore'
+import { useAuthStore, canUser } from '../store/useAuthStore'
 import { PASSWORD_REQUIREMENTS, passwordValidationError } from '../lib/password'
 import { avatarValidationError } from '../lib/avatar.ts'
 import Modal from '../components/Modal'
@@ -46,7 +46,7 @@ export default function StaffRoles(_props: Props) {
 
   const editingUser = useMemo(() => users.find(user => user.id === editingId) || null, [editingId, users])
 
-  if (!canAccess(currentUser?.role, 'staff')) {
+  if (!canUser(currentUser, 'staff')) {
     return <RestrictedAccess />
   }
 

@@ -1,6 +1,8 @@
 import { useState, useMemo } from 'react'
+import { businessToday } from '../lib/businessDate'
+import { downloadCsv } from '../lib/csv'
 import { useAppStore } from '../store/useAppStore'
-import { useAuthStore, canAccess } from '../store/useAuthStore'
+import { useAuthStore, canUser } from '../store/useAuthStore'
 import { formatAmount } from '../types'
 import type { Currency, ExpenseCategory, Expense } from '../types'
 import { EXPENSE_CATEGORIES } from '../types'
@@ -15,9 +17,9 @@ interface Props { onNavigate: (s: Screen) => void }
 const CATEGORIES: ExpenseCategory[] = EXPENSE_CATEGORIES
 const CURRENCIES: Currency[] = ['TZS', 'USD', 'AED']
 
-const BLANK = { description: '', category: '' as ExpenseCategory | '', amount: '', currency: 'TZS' as Currency, date: new Date().toISOString().slice(0, 10), reference: '', notes: '', payee: '', paymentMethod: 'Bank Transfer' }
+const BLANK = { description: '', category: '' as ExpenseCategory | '', amount: '', currency: 'TZS' as Currency, date: businessToday(), reference: '', notes: '', payee: '', paymentMethod: 'Bank Transfer' }
 
-export default function Expenses({ onNavigate }: Props) {
+export default function Expenses(_props: Props) {
   const { expenses, addExpense, updateExpense, deleteExpense } = useAppStore()
   const currentUser = useAuthStore(s => s.currentUser)
 
@@ -36,18 +38,6 @@ export default function Expenses({ onNavigate }: Props) {
   // expense: the server returns the original row for a repeat of the same key.
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
 
-  if (!canAccess(currentUser?.role, 'expenses')) {
-    return (
-      <div className="min-h-full flex items-center justify-center p-12 bg-slate-50">
-        <div className="text-center">
-          <div className="size-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-4"><LockIcon /></div>
-          <h2 className="text-base font-semibold text-slate-800 mb-1">Access Restricted</h2>
-          <p className="text-sm text-slate-400">Only admins can view the Expenses module.</p>
-        </div>
-      </div>
-    )
-  }
-
   const filtered = useMemo(() => {
     let list = [...expenses].sort((a, b) => b.date.localeCompare(a.date))
     if (q) { const lq = q.toLowerCase(); list = list.filter(e => e.description.toLowerCase().includes(lq) || e.reference?.toLowerCase().includes(lq) || e.category.toLowerCase().includes(lq)) }
@@ -63,7 +53,26 @@ export default function Expenses({ onNavigate }: Props) {
     return byCurrency
   }, [filtered])
 
-  function openAdd() { setForm({ ...BLANK }); setErrors({}); setSaving(false); setIdempotencyKey(crypto.randomUUID()); setModal('add') }
+  const canExport = canUser(currentUser, 'reports.export_csv')
+  function exportExpenses() {
+    downloadCsv(`expenses_${businessToday()}`, ['Expense #', 'Date', 'Category', 'Description', 'Payee', 'Amount', 'Currency', 'Payment method', 'Reference', 'Notes', 'Recorded by'],
+      filtered.map(e => [e.expenseNumber, e.date, e.category, e.description, e.payee, e.amount, e.currency, e.paymentMethod, e.reference, e.notes, e.createdBy]))
+  }
+
+  if (!canUser(currentUser, 'expenses')) {
+    return (
+      <div className="min-h-full flex items-center justify-center p-12 bg-slate-50">
+        <div className="text-center">
+          <div className="size-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-4"><LockIcon /></div>
+          <h2 className="text-base font-semibold text-slate-800 mb-1">Access Restricted</h2>
+          <p className="text-sm text-slate-400">Only admins can view the Expenses module.</p>
+        </div>
+      </div>
+    )
+  }
+
+
+  function openAdd() { setForm({ ...BLANK, date: businessToday() }); setErrors({}); setSaving(false); setIdempotencyKey(crypto.randomUUID()); setModal('add') }
   function openEdit(e: Expense) { setEditing(e); setSaving(false); setForm({ description: e.description, category: e.category, amount: String(e.amount), currency: e.currency, date: e.date, reference: e.reference || '', notes: e.notes || '', payee: e.payee || '', paymentMethod: e.paymentMethod || 'Bank Transfer' }); setErrors({}); setModal('edit') }
 
   function validate() {
@@ -115,7 +124,7 @@ export default function Expenses({ onNavigate }: Props) {
 
   return (
     <div className="app-page">
-      <PageHeader title="Expenses" description={`${filtered.length} records`} action={<button onClick={openAdd} className="primary-button gap-2"><PlusIcon /> Add Expense</button>} />
+      <PageHeader title="Expenses" description={`${filtered.length} records`} action={<div className="flex flex-wrap gap-2">{canExport && filtered.length > 0 && <button onClick={exportExpenses} className="secondary-button">Download CSV</button>}<button onClick={openAdd} className="primary-button gap-2"><PlusIcon /> Add Expense</button></div>} />
 
       {/* Totals */}
       {Object.keys(totals).length > 0 && (

@@ -4,7 +4,7 @@ import type { Screen } from '../App'
 import { findApplicableExchangeRate } from '../lib/exchangeRateService'
 import { calculateBaseAmount, calculateCbm, invoiceAmountWithItems, itemLineInCurrency, perItemAmountUsd, shipmentBaseAmountUsd, withUsdPrices, multiplyDecimal } from '../lib/pricing'
 import { useAppStore } from '../store/useAppStore'
-import { canAccess, useAuthStore } from '../store/useAuthStore'
+import { canUser, useAuthStore } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
 import PageHeader from '../components/PageHeader'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -153,7 +153,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
       .some(value => value.toLowerCase().includes(query))
   }).slice(0, 6)
   const configuredRate = getShippingRate(shippingMethod, today)
-  const canOverride = canAccess(currentUser?.role, 'shipment.rate_override')
+  const canOverride = canUser(currentUser, 'shipment.rate_override')
   const pricingUnit = shippingMethod === 'Air Cargo' ? 'KG' : 'CBM'
   // Items charged per piece (e.g. phones) are priced quantity x price per piece,
   // in USD, AED or TZS; the weight/CBM rate covers the rest. When every item is
@@ -277,7 +277,8 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
         items: pricedItems.map(item => item.chargeBasis === 'PER_ITEM'
           ? { ...item, unitPrice: Number(item.unitPrice), priceCurrency: item.priceCurrency ?? 'USD', unitPriceUsd: Number(item.unitPriceUsd) }
           : { ...item, chargeBasis: 'MEASUREMENT' as const, unitPrice: undefined, priceCurrency: undefined, unitPriceUsd: undefined }),
-        weightKg: shippingMethod === 'Air Cargo' ? Number(measurement) : 0,
+        // Sea Cargo is charged by CBM; its weight is kept for records only.
+        weightKg: shippingMethod === 'Air Cargo' ? Number(measurement) : Math.max(0, Number(weightKg) || 0),
         volumeCbm: shippingMethod === 'Sea Cargo' ? Number(measurement) : 0,
         pcs: Math.round(totalQuantity),
         shippingRate: allPerItem ? 'Per piece' : hasPerItem ? `USD ${appliedRate} / ${pricingUnit} + per piece` : `USD ${appliedRate} / ${pricingUnit}`,
@@ -461,6 +462,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
               ) : (
                 <>
                   <Field label="Total CBM *"><input type="number" min="0.0001" step="0.0001" value={totalCbm} onChange={event => setTotalCbm(event.target.value)} className="form-input text-lg" placeholder="3.5" /></Field>
+                  <Field label="Total Weight (KG) — optional, not charged"><input type="number" min="0" step="0.01" value={weightKg} onChange={event => setWeightKg(event.target.value)} className="form-input" placeholder="250" /></Field>
                   <button onClick={() => setShowCbmCalculator(value => !value)} className="text-sm text-navy-600 font-semibold mt-3">Calculate CBM from dimensions</button>
                   {showCbmCalculator && (
                     <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-4 p-4 rounded-xl bg-slate-50">
@@ -479,7 +481,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
                 <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-800">
                   <strong>{shippingMethod} rate has not been configured.</strong>
                   <p className="text-sm mt-1">Please contact an administrator.</p>
-                  {canAccess(currentUser?.role, 'shipping_rates.manage') && <button onClick={() => onNavigate('settings')} className="secondary-button mt-3">Update Shipping Rates</button>}
+                  {canUser(currentUser, 'shipping_rates.manage') && <button onClick={() => onNavigate('settings')} className="secondary-button mt-3">Update Shipping Rates</button>}
                 </div>
               ) : (
                 <>

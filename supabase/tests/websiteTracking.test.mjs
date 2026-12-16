@@ -39,6 +39,11 @@ try {
 
   // Move the shipment to DISPATCHED with history rows (superuser, bypassing UI flow).
   await as(null)
+  // Replace the "created" history row (dated today) with fixed dates, so the
+  // expected dates below do not depend on the day the test runs.
+  await sql('alter table public.shipment_status_history disable trigger user')
+  await sql('delete from public.shipment_status_history where shipment_id = $1', [id])
+  await sql('alter table public.shipment_status_history enable trigger user')
   await sql(`insert into public.shipment_status_history(shipment_id, previous_status, new_status, location, internal_note, public_note, changed_at)
              values ($1, null, 'RECEIVED', 'Dubai', 'internal A', null, '2026-12-01T08:00:00Z'),
                     ($1, 'RECEIVED', 'PACKED', 'Dubai', 'internal B', null, '2026-12-02T08:00:00Z'),

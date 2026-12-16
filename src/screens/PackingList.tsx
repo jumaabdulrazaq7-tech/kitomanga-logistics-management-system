@@ -20,7 +20,7 @@ import {
   type ShipmentItemContext,
 } from '../lib/packing'
 import { useAppStore } from '../store/useAppStore'
-import { canAccess, useAuthStore } from '../store/useAuthStore'
+import { canUser, useAuthStore } from '../store/useAuthStore'
 
 interface Props { onNavigate: (screen: Screen, id?: string) => void }
 
@@ -147,7 +147,7 @@ export default function PackingList({ onNavigate }: Props) {
   const boxTotals = unitTotals(boxContexts.map(context => ({ quantity: context.allocation.quantity, unit: context.item.unit })))
   const listTotals = unitTotals(contexts.map(context => ({ quantity: context.allocation.quantity, unit: context.item.unit })))
   const closeBlockers = pl ? closePackingListBlockers(pl, packingAllocations, shipments, packingLists) : []
-  const canClosePl = Boolean(pl) && pl?.status === 'Draft' && canAccess(currentUser?.role, 'packing.close') && closeBlockers.length === 0
+  const canClosePl = Boolean(pl) && pl?.status === 'Draft' && canUser(currentUser, 'packing.close') && closeBlockers.length === 0
 
   const availableItems = useMemo(() => {
     const query = availableQuery.trim().toLowerCase()

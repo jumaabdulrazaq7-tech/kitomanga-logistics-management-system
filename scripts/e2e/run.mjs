@@ -301,6 +301,42 @@ try {
     await download.saveAs(path.join(outDir, 'payment-receipt.pdf'))
   })
 
+  await step('dashboard shows money owed and collected, per currency', async () => {
+    await nav('Dashboard')
+    await page.getByText('Owed by customers').waitFor()
+    const text = await page.locator('main').innerText()
+    if (!/Collected today/.test(text) || !/Unpaid Shipments/.test(text)) throw new Error('money cards missing')
+    await shot(page, '13-dashboard-money')
+  })
+
+  await step('shipments, payments and customers download as CSV', async () => {
+    for (const [screen, label] of [['Shipments', 'Download Excel (CSV)'], ['Payments', 'Download CSV'], ['Customers', 'Download CSV']]) {
+      await nav(screen)
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: label }).first().click()])
+      const file = path.join(outDir, `${screen.toLowerCase()}.csv`)
+      await download.saveAs(file)
+      if (!/KML-/.test(fs.readFileSync(file, 'utf8'))) throw new Error(`${screen} CSV has no KML numbers`)
+    }
+  })
+
+  await step('customer statement PDF opens from the customer profile', async () => {
+    await nav('Customers')
+    await page.locator('main table').getByTitle('Open customer profile').filter({ hasText: 'Demo Customer One' }).first().click()
+    await page.getByRole('button', { name: 'Statement (PDF)' }).click()
+    await page.getByText(/Statement · /).first().waitFor({ timeout: 15000 })
+    await shot(page, '14-customer-statement')
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: 'Download' }).first().click()])
+    await download.saveAs(path.join(outDir, 'customer-statement.pdf'))
+    if (fs.statSync(path.join(outDir, 'customer-statement.pdf')).size < 2000) throw new Error('statement PDF is unexpectedly small')
+    await page.getByRole('button', { name: 'Close' }).first().click()
+  })
+
+  await step('activity log lists who did what', async () => {
+    await nav('Activity Log')
+    await page.getByText(/by Demo Administrator|No activity found/).first().waitFor({ timeout: 15000 })
+    await shot(page, '15-activity-log')
+  })
+
   await step('collapsed sidebar shows the logo mark', async () => {
     await page.getByRole('button', { name: 'Collapse navigation' }).click()
     await page.waitForTimeout(400)

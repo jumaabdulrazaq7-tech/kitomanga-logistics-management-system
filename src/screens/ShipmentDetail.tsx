@@ -1,7 +1,8 @@
 import { itemLineInCurrency } from '../lib/pricing'
+import { businessToday } from '../lib/businessDate'
 import { useRef, useState } from 'react'
 import { useAppStore } from '../store/useAppStore'
-import { useAuthStore, canAccess } from '../store/useAuthStore'
+import { useAuthStore, canUser } from '../store/useAuthStore'
 import { CARGO_EXTRA_CHARGE_LABELS, CARGO_EXTRA_CHARGE_TYPES, DEFAULT_CHARGE_DIRECTION, formatAmount, paymentMethodOptions, shipmentStatusLabel, STATUS_ORDER } from '../types'
 import type { CargoExtraCharge, CargoExtraChargeType, ChargeDirection, CustomsType, Shipment, ShipmentStatus } from '../types'
 import { StatusBadge, PaymentBadge } from '../components/StatusBadge'
@@ -18,6 +19,8 @@ import type { Screen } from '../App'
 import CustomerLink from '../components/CustomerLink'
 import { isCorrection, nextShipmentStatus, timelineState, validateStatusTransition } from '../lib/statusLifecycle'
 import { shipmentFinancialSummary } from '../lib/accounting'
+import { shipmentWhatsappMessage, whatsappLink } from '../lib/whatsapp'
+import DeliveryConfirmationCard from '../components/DeliveryConfirmationCard'
 import { hasPermission } from '../lib/permissions'
 
 interface Props { shipmentId: string; onNavigate: (s: Screen, id?: string) => void }
@@ -29,11 +32,11 @@ export default function ShipmentDetail(props: Props) {
 }
 
 function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { shipment: Shipment }) {
-  const { shipments, customers, packingLists, packingAllocations, settings, expenses, addPayment, deletePayment, updateShipmentStatus, setShipmentHold, deleteShipment, refundPayment, voidShipment, unvoidShipment, getPaymentsForShipment, getExtraChargesForShipment, addCargoExtraCharge, updateCargoExtraCharge, deleteCargoExtraCharge } = useAppStore()
+  const { customers, packingLists, packingAllocations, settings, expenses, addPayment, deletePayment, updateShipmentStatus, setShipmentHold, deleteShipment, refundPayment, voidShipment, unvoidShipment, getPaymentsForShipment, getExtraChargesForShipment, addCargoExtraCharge, updateCargoExtraCharge, deleteCargoExtraCharge } = useAppStore()
   const currentUser = useAuthStore(s => s.currentUser)
-  const canDeleteShipment = canAccess(currentUser?.role, 'shipment.delete')
-  const canVoidShipment = canAccess(currentUser?.role, 'shipment.void')
-  const canManageExtraCharges = canAccess(currentUser?.role, 'extra_charges')
+  const canDeleteShipment = canUser(currentUser, 'shipment.delete')
+  const canVoidShipment = canUser(currentUser, 'shipment.void')
+  const canManageExtraCharges = canUser(currentUser, 'extra_charges')
 
   const customer = customers.find(c => c.id === shipment?.customerId)
   const shipmentPayments = getPaymentsForShipment(shipmentId)
@@ -62,7 +65,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
   const [qrModal, setQrModal] = useState(false)
   const [itemQrCode, setItemQrCode] = useState<string | null>(null)
   const [stickerCopies, setStickerCopies] = useState(1)
-  const [payForm, setPayForm] = useState({ amount: '', method: 'Bank Transfer', date: new Date().toISOString().slice(0,10), note: '' })
+  const [payForm, setPayForm] = useState({ amount: '', method: 'Bank Transfer', date: businessToday(), note: '' })
   const [payErrors, setPayErrors] = useState<Record<string, string>>({})
   const [paymentSaving, setPaymentSaving] = useState(false)
   const [paymentAttemptKey, setPaymentAttemptKey] = useState<string>(() => crypto.randomUUID())
@@ -93,7 +96,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
     customLabel: '',
     direction: 'billable_to_customer' as ChargeDirection,
     amount: '',
-    chargeDate: new Date().toISOString().slice(0, 10),
+    chargeDate: businessToday(),
     note: '',
     paymentMethod: 'Bank Transfer',
   })
@@ -113,6 +116,15 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
   const invoiceTotal = financial.totalDue
   const paymentStatus = financial.paymentStatus
   const balance = financial.balance
+  const whatsappHref = whatsappLink(customer?.phone || shipment.customerPhoneSnapshot, shipmentWhatsappMessage({
+    companyName: settings.companyName,
+    customerName: customer?.name || shipment.customerNameSnapshot || '',
+    trackingNumber: shipment.trackingNumber,
+    statusLabel: shipmentStatusLabel(shipment.status),
+    balance,
+    currency: invoiceCurrency,
+    trackingUrl: `${window.location.origin}/?tracking=${encodeURIComponent(shipment.trackingNumber)}`,
+  }))
   const paidPct = invoiceTotal > 0 ? Math.min(100, Math.round((shipment.amountPaid / invoiceTotal) * 100)) : 0
   const packingSummary = shipmentPackingSummary(shipment.items, packingAllocations, packingLists)
   const nextStatus = nextShipmentStatus(shipment.status)
@@ -159,7 +171,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
         toast.error('Payment was saved, but the receipt could not be printed. Use the receipt row to try again.')
       }
       setPaymentModal(false)
-      setPayForm({ amount: '', method: 'Bank Transfer', date: new Date().toISOString().slice(0,10), note: '' })
+      setPayForm({ amount: '', method: 'Bank Transfer', date: businessToday(), note: '' })
       setPayErrors({})
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to record payment.')
@@ -177,7 +189,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
       customLabel: '',
       direction: DEFAULT_CHARGE_DIRECTION.pickup,
       amount: '',
-      chargeDate: new Date().toISOString().slice(0, 10),
+      chargeDate: businessToday(),
       note: '',
       paymentMethod: 'Bank Transfer',
     })
@@ -328,7 +340,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
     try {
       await deleteShipment(shipment.id, deleteReason)
       toast.success('Shipment deleted. Payment history was kept for accounting.')
-      onNavigate('dashboard')
+      onNavigate('shipments')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to delete shipment.')
     } finally {
@@ -342,7 +354,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
     try {
       await deleteShipment(shipment.id, deleteReason)
       toast.success('Shipment deleted')
-      onNavigate('dashboard')
+      onNavigate('shipments')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to delete shipment.')
     } finally {
@@ -359,7 +371,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
       }
       await deleteShipment(shipment.id, deleteReason)
       toast.success(`${postedPayments.length} payment${postedPayments.length === 1 ? '' : 's'} refunded, shipment deleted.`)
-      onNavigate('dashboard')
+      onNavigate('shipments')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to refund and delete shipment.')
     } finally {
@@ -399,13 +411,15 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
   async function handlePrintReceipt() { await printShipmentReceipt(shipment, customer, shipmentPayments, settings, shipmentExtraCharges); toast.success('Receipt generated!') }
   async function handlePrintAllItemStickers() {
     const opened = await printStickers(shipment.items.map(item => ({ item, shipment, customer, copies: 1 })), settings)
-    opened ? toast.success(`${shipment.items.length} item stickers prepared.`) : toast.error('Stickers could not be printed. Try again.')
+    if (opened) toast.success(`${shipment.items.length} item stickers prepared.`)
+    else toast.error('Stickers could not be printed. Try again.')
   }
   async function handlePrintItemSticker(itemCode: string, copies = 1) {
     const item = shipment.items.find(candidate => candidate.itemCode === itemCode)
     if (!item) return
     const opened = await printStickers([{ item, shipment, customer, copies }], settings)
-    opened ? toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`) : toast.error('Stickers could not be printed. Try again.')
+    if (opened) toast.success(`${copies} sticker${copies === 1 ? '' : 's'} prepared.`)
+    else toast.error('Stickers could not be printed. Try again.')
   }
 
   return (
@@ -413,7 +427,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
       {/* Sub-header */}
       <div className="border-b border-slate-200 bg-white px-3 py-4 sm:px-6">
         <div className="flex items-center gap-3 mb-3 flex-wrap">
-          <button onClick={() => onNavigate('dashboard')} className="flex items-center gap-2 text-sm text-slate-500 hover:text-slate-800 transition-colors"><ArrowLeftIcon /> Shipments</button>
+          <button onClick={() => onNavigate('shipments')} className="flex items-center gap-2 text-sm text-slate-500 hover:text-slate-800 transition-colors"><ArrowLeftIcon /> Shipments</button>
           <span className="text-slate-200">/</span>
           <span className="font-mono text-sm font-semibold text-navy-700">{shipment.trackingNumber}</span>
           <StatusBadge status={shipment.status} size="md" />
@@ -432,6 +446,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
           )}
           <button onClick={handlePrintLabel} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><PrintIcon /> Print Label</button>
           <button onClick={handlePrintReceipt} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><PrintIcon /> Print Receipt</button>
+          {whatsappHref && <a href={whatsappHref} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">WhatsApp Customer</a>}
           {shipment.items.length > 0 && <button onClick={handlePrintAllItemStickers} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><PrintIcon /> Print All {shipment.items.length} Stickers</button>}
           <button onClick={() => setStatusModal(true)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><EditIcon /> Update Status</button>
           <button onClick={() => setHoldModal(true)} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold ${shipment.isOnHold ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50' : 'border-red-200 text-red-600 hover:bg-red-50'}`}>{shipment.isOnHold ? 'Release Hold' : 'Place On Hold'}</button>
@@ -625,7 +640,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
                           {(p.status === 'REFUNDED' || p.status === 'VOIDED') && (
                             <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${p.status === 'REFUNDED' ? 'bg-amber-100 text-amber-700' : 'bg-slate-200 text-slate-600'}`}>{p.status}</span>
                           )}
-                          {p.status === 'POSTED' && canAccess(currentUser?.role, 'payment.refund') && (
+                          {p.status === 'POSTED' && canUser(currentUser, 'payment.refund') && (
                             <button onClick={async () => {
                               const reason = window.prompt('Reason for refunding this payment? (money must have actually been returned to the customer)')
                               if (!reason || !reason.trim()) return
@@ -650,6 +665,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
 
         {/* Panel C */}
         <div>
+          {shipment.status === 'DELIVERED' && <div className="mb-4"><DeliveryConfirmationCard shipmentId={shipment.id} /></div>}
           <PanelCard title="Status & Audit Timeline" icon={<TimelineIcon />}>
             <div className="mb-5">
               <div className="flex flex-wrap gap-1 mb-3">

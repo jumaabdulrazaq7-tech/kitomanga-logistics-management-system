@@ -6,6 +6,11 @@ import { shipmentFinancialSummary } from '../lib/accounting'
 import { formatAmount, STATUS_LABELS, STATUS_ORDER } from '../types'
 import type { PackingAllocation, PackingList, Shipment, ShipmentStatus } from '../types'
 import { StatusBadge } from '../components/StatusBadge'
+import Pager, { usePaged } from '../components/Pager'
+import { useAuthStore } from '../store/useAuthStore'
+import { hasPermission } from '../lib/permissions'
+import { downloadCsv } from '../lib/csv'
+import { businessToday } from '../lib/businessDate'
 import type { Screen } from '../App'
 import CustomerLink from '../components/CustomerLink'
 
@@ -26,30 +31,59 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
   const [statusFilter, setStatusFilter] = useState<ShipmentStatus | ''>(initialStatus ?? '')
   const [methodFilter, setMethodFilter] = useState('')
   const [customerFilter, setCustomerFilter] = useState('')
-  const [dateFilter, setDateFilter] = useState('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
 
   const filtered = useMemo(() => {
     let list = shipments
     if (searchQuery) {
       const lq = searchQuery.toLowerCase()
-      const matchedCustomers = customers.filter(c =>
-        c.company.toLowerCase().includes(lq) || c.name.toLowerCase().includes(lq)
-      ).map(c => c.id)
+      const digits = searchQuery.replace(/\D/g, '')
+      const matchedCustomers = new Set(customers.filter(c =>
+        c.company.toLowerCase().includes(lq) || c.name.toLowerCase().includes(lq) ||
+        (c.customerCode ?? '').toLowerCase().includes(lq) ||
+        (digits.length >= 4 && c.phone.replace(/\D/g, '').includes(digits))
+      ).map(c => c.id))
       list = list.filter(s =>
         s.trackingNumber.toLowerCase().includes(lq) ||
+        (s.invoiceNumber ?? '').toLowerCase().includes(lq) ||
         s.description.toLowerCase().includes(lq) ||
         s.destinationCity.toLowerCase().includes(lq) ||
-        matchedCustomers.includes(s.customerId)
+        (s.customerNameSnapshot ?? '').toLowerCase().includes(lq) ||
+        (digits.length >= 4 && (s.customerPhoneSnapshot ?? '').replace(/\D/g, '').includes(digits)) ||
+        matchedCustomers.has(s.customerId)
       )
     }
     if (statusFilter) list = list.filter(s => s.status === statusFilter)
     if (methodFilter) list = list.filter(s => s.shipmentType === methodFilter)
     if (customerFilter) list = list.filter(s => s.customerId === customerFilter)
-    if (dateFilter) list = list.filter(s => s.createdAt.slice(0, 10) === dateFilter)
+    if (dateFrom) list = list.filter(s => s.createdAt.slice(0, 10) >= dateFrom)
+    if (dateTo) list = list.filter(s => s.createdAt.slice(0, 10) <= dateTo)
     return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [shipments, customers, searchQuery, statusFilter, methodFilter, customerFilter, dateFilter])
+  }, [shipments, customers, searchQuery, statusFilter, methodFilter, customerFilter, dateFrom, dateTo])
+  const paged = usePaged(filtered, [searchQuery, statusFilter, methodFilter, customerFilter, dateFrom, dateTo])
 
-  const getCustomer = (id: string) => customers.find(c => c.id === id)
+  const customersById = useMemo(() => new Map(customers.map(customer => [customer.id, customer])), [customers])
+  const getCustomer = (id: string) => customersById.get(id)
+  const currentUser = useAuthStore(state => state.currentUser)
+  const canExport = hasPermission(currentUser?.role, 'reports.export', currentUser?.permissionsMode, currentUser?.permissions)
+
+  function exportShipments() {
+    downloadCsv(`shipments_${businessToday()}`, [
+      'Tracking #', 'Invoice #', 'Created', 'Customer', 'Customer No', 'Phone', 'Method', 'Status', 'Destination',
+      'Weight (kg)', 'CBM', 'Pieces', 'Currency', 'Invoice total', 'Paid', 'Balance', 'Voided',
+    ], filtered.map(shipment => {
+      const customer = getCustomer(shipment.customerId)
+      const financial = financialFor(shipment)
+      return [
+        shipment.trackingNumber, shipment.invoiceNumber, shipment.createdAt.slice(0, 10),
+        customer?.company || customer?.name || shipment.customerNameSnapshot, customer?.customerCode, customer?.phone || shipment.customerPhoneSnapshot,
+        shipment.shipmentType, STATUS_LABELS[shipment.status], shipment.destinationCity,
+        shipment.weightKg, shipment.volumeCbm, shipment.pcs, shipment.invoiceCurrency ?? shipment.currency,
+        financial.totalDue, shipment.amountPaid, financial.balance, shipment.voidedAt ? 'Yes' : '',
+      ]
+    }))
+  }
   const financialFor = (shipment: Shipment) => shipmentFinancialSummary(
     shipment.invoiceAmount ?? shipment.totalAmount,
     shipment.amountPaid,
@@ -64,6 +98,7 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
           <div>
             <h2 className="text-sm font-semibold text-slate-800">All Shipments</h2>
             <p className="text-xs text-slate-400 mt-0.5">{filtered.length} shipments</p>
+            {canExport && filtered.length > 0 && <button type="button" onClick={exportShipments} className="mt-2 text-xs font-semibold text-navy-600 hover:underline">Download Excel (CSV)</button>}
           </div>
           <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5">
             <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as ShipmentStatus | '')} className="min-h-11 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none">
@@ -72,10 +107,13 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
             </select>
             <select value={methodFilter} onChange={e => setMethodFilter(e.target.value)} className="min-h-11 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none"><option value="">All Shipping Methods</option>{[...new Set(shipments.map(shipment => shipment.shipmentType))].sort().map(method => <option key={method} value={method}>{method}</option>)}</select>
             <select value={customerFilter} onChange={e => setCustomerFilter(e.target.value)} className="min-h-11 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none"><option value="">All Customers</option>{[...customers].sort((a, b) => (a.company || a.name).localeCompare(b.company || b.name)).map(customer => <option key={customer.id} value={customer.id}>{customer.company || customer.name}</option>)}</select>
-            <input aria-label="Shipment date" type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)} className="min-h-11 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none" />
+            <div className="grid grid-cols-2 gap-2">
+              <input aria-label="Created from" title="Created from" type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className="min-h-11 min-w-0 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none" />
+              <input aria-label="Created to" title="Created to" type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} className="min-h-11 min-w-0 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none" />
+            </div>
             <div className="relative min-w-0">
               <SearchIconSm className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400" />
-              <input id="main-search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search tracking # or customer…" className="min-h-11 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 sm:w-64 sm:text-sm" />
+              <input id="main-search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Tracking #, customer, phone or code…" className="min-h-11 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 sm:w-64 sm:text-sm" />
             </div>
           </div>
         </div>
@@ -98,7 +136,7 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
               {filtered.length === 0 && (
                 <tr><td colSpan={9} className="px-4 py-14 text-center"><div className="mx-auto flex size-11 items-center justify-center rounded-2xl bg-navy-50 text-navy-500"><BoxEmptyIcon /></div><div className="mt-3 text-sm font-semibold text-slate-700">No shipments found</div><div className="mt-1 text-xs text-slate-400">Create a shipment or adjust your search filters.</div></td></tr>
               )}
-              {filtered.map(s => {
+              {paged.visible.map(s => {
                 const customer = getCustomer(s.customerId)
                 const financial = financialFor(s)
                 const balance = financial.balance
@@ -134,7 +172,7 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
         </div>
         <div className="divide-y divide-slate-100 md:hidden">
           {filtered.length === 0 && <div className="px-4 py-10 text-center"><div className="mx-auto flex size-11 items-center justify-center rounded-2xl bg-navy-50 text-navy-500"><BoxEmptyIcon /></div><div className="mt-3 text-sm font-semibold text-slate-700">No shipments found</div><div className="mt-1 text-xs text-slate-400">Create a shipment or adjust your filters.</div></div>}
-          {filtered.map(shipment => {
+          {paged.visible.map(shipment => {
             const customer = getCustomer(shipment.customerId)
             const financial = financialFor(shipment)
             const balance = financial.balance
@@ -154,6 +192,7 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
             )
           })}
         </div>
+        <Pager {...paged} />
       </div>
     </div>
   )

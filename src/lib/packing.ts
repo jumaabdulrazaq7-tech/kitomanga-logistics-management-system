@@ -71,7 +71,7 @@ export function shipmentPackingSummary(
   })
   const totals = [...byUnit.values()]
   const states = items.map(item => packingState(item, allocations, packingLists))
-  const state: PackingState = states.length === 0 || states.every(s => s === 'NOT_PACKED')
+  const state: PackingState = states.every(s => s === 'NOT_PACKED')
     ? 'NOT_PACKED'
     : states.every(s => s === 'FULLY_PACKED') ? 'FULLY_PACKED' : 'PARTIALLY_PACKED'
   return { totals, state }

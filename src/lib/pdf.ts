@@ -4,12 +4,14 @@ import autoTable from 'jspdf-autotable'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QRCodeSVG } from 'qrcode.react'
-import type { Shipment, PaymentRecord, PackingList, PackingBox, PackingAllocation, CompanySettings, Customer, CargoExtraCharge } from '../types'
+import type { Shipment, PaymentRecord, PackingList, PackingBox, PackingAllocation, CompanySettings, Customer, CargoExtraCharge, Currency } from '../types'
 import { formatAmount, CARGO_EXTRA_CHARGE_LABELS } from '../types'
 import defaultLogoUrl from '../imports/kitomanga-logo.png'
 import { allocationContexts, formatPackingQuantity } from './packing'
 import { companyLogoUrl } from './companyBranding'
 import { shipmentFinancialSummary } from './accounting'
+import { AGING_BUCKETS, agingByCurrency, type AgingBucket } from './aging'
+import { daysBetween } from './dashboardStats'
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -1028,3 +1030,145 @@ export async function printShipmentReceipt(
   return ''
 }
 
+
+// ─── Customer Statement ───────────────────────────────────────────────────────
+
+export interface StatementShipmentRow {
+  shipment: Shipment
+  currency: Currency
+  totalDue: number
+  paid: number
+  balance: number
+  voided: boolean
+}
+
+/**
+ * A customer's account statement: every shipment with what was invoiced,
+ * paid and is still owed, totals and age of the debt per currency, and the
+ * payments received. Voided shipments are left out.
+ */
+export async function generateCustomerStatementPDF(
+  customer: Customer,
+  rows: StatementShipmentRow[],
+  payments: PaymentRecord[],
+  settings: CompanySettings,
+  today: string,
+  mode: 'download' | 'view' = 'download',
+): Promise<string> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const pageW = doc.internal.pageSize.getWidth()
+  const colors = documentColors(settings)
+  const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
+  brandHeader(doc, settings, logo)
+  let y = 32
+  doc.setFontSize(14)
+  doc.setFont('helvetica', 'bold')
+  doc.setTextColor(...colors.navy)
+  doc.text('CUSTOMER STATEMENT', 14, y)
+  doc.setTextColor(0, 0, 0)
+  doc.setFontSize(9)
+  doc.setFont('helvetica', 'normal')
+  doc.text(`Date: ${today}`, pageW - 14, y, { align: 'right' })
+  y += 8
+  const details: Array<[string, string]> = [
+    ['Customer:', customer.company || customer.name],
+    ...(customer.customerCode ? [['Customer No:', customer.customerCode] as [string, string]] : []),
+    ...(customer.company && customer.name && customer.company !== customer.name ? [['Contact:', customer.name] as [string, string]] : []),
+    ...(customer.phone ? [['Phone:', customer.phone] as [string, string]] : []),
+    ...(customer.city ? [['City:', customer.city] as [string, string]] : []),
+  ]
+  details.forEach(([label, value]) => {
+    doc.setFont('helvetica', 'bold'); doc.text(label, 14, y)
+    doc.setFont('helvetica', 'normal'); doc.text(value, 45, y)
+    y += 5.5
+  })
+
+  const live = rows.filter(row => !row.voided)
+  const sorted = [...live].sort((a, b) => a.shipment.createdAt.localeCompare(b.shipment.createdAt))
+  autoTable(doc, {
+    startY: y + 3,
+    head: [['Date', 'Tracking #', 'Invoice #', 'Status', 'Invoiced', 'Paid', 'Balance', 'Days']],
+    body: sorted.map(row => [
+      row.shipment.createdAt.slice(0, 10),
+      row.shipment.trackingNumber,
+      row.shipment.invoiceNumber || '—',
+      row.shipment.status.replace(/_/g, ' '),
+      formatAmount(row.totalDue, row.currency),
+      formatAmount(row.paid, row.currency),
+      formatAmount(Math.max(0, row.balance), row.currency),
+      row.balance > 0.005 ? String(Math.max(0, daysBetween(row.shipment.createdAt, today))) : '',
+    ]),
+    styles: { fontSize: 7.5, cellPadding: 1.6 },
+    headStyles: { fillColor: colors.navy },
+    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' } },
+    margin: { left: 14, right: 14 },
+  })
+  y = (doc as any).lastAutoTable.finalY + 6
+
+  const currencies = [...new Set(live.map(row => row.currency))]
+  const totals = currencies.map(currency => {
+    const own = live.filter(row => row.currency === currency)
+    const sum = (pick: (row: StatementShipmentRow) => number) => own.reduce((total, row) => total + pick(row), 0)
+    return [currency, formatAmount(sum(row => row.totalDue), currency), formatAmount(sum(row => row.paid), currency), formatAmount(sum(row => Math.max(0, row.balance)), currency)]
+  })
+  if (totals.length) {
+    autoTable(doc, {
+      startY: y,
+      head: [['Currency', 'Total invoiced', 'Total paid', 'Amount owed']],
+      body: totals,
+      styles: { fontSize: 8.5, fontStyle: 'bold' },
+      headStyles: { fillColor: colors.primary },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
+      margin: { left: 14, right: 14 },
+    })
+    y = (doc as any).lastAutoTable.finalY + 6
+  }
+
+  const aging = agingByCurrency(live.map(row => ({ balance: row.balance, currency: row.currency, since: row.shipment.createdAt })), today)
+  const agingRows = (Object.entries(aging) as Array<[Currency, Record<AgingBucket, number>]>)
+    .map(([currency, line]) => [currency, ...AGING_BUCKETS.map(bucket => line[bucket] ? formatAmount(line[bucket], currency) : '—')])
+  if (agingRows.length) {
+    autoTable(doc, {
+      startY: y,
+      head: [['Unpaid for', ...AGING_BUCKETS.map(bucket => `${bucket} days`)]],
+      body: agingRows,
+      styles: { fontSize: 8 },
+      headStyles: { fillColor: [120, 120, 120] },
+      margin: { left: 14, right: 14 },
+    })
+    y = (doc as any).lastAutoTable.finalY + 6
+  }
+
+  const posted = payments
+    .filter(payment => !payment.status || payment.status === 'POSTED')
+    .sort((a, b) => a.date.localeCompare(b.date))
+  if (posted.length) {
+    const tracking = new Map(rows.map(row => [row.shipment.id, row.shipment.trackingNumber]))
+    autoTable(doc, {
+      startY: y,
+      head: [['Payment date', 'Receipt #', 'Tracking #', 'Method', 'Amount']],
+      body: posted.map(payment => [
+        payment.date, payment.receiptNumber,
+        tracking.get(payment.shipmentId ?? '') || payment.shipmentTrackingSnapshot || '—',
+        payment.method, formatAmount(payment.amount, payment.currency),
+      ]),
+      styles: { fontSize: 7.5, cellPadding: 1.6 },
+      headStyles: { fillColor: colors.navy },
+      columnStyles: { 4: { halign: 'right' } },
+      margin: { left: 14, right: 14 },
+    })
+    y = (doc as any).lastAutoTable.finalY + 6
+  }
+
+  const bank = [settings.bankName, settings.bankAccountName, settings.bankAccount, settings.bankSwift && `SWIFT ${settings.bankSwift}`].filter(Boolean).join(' · ')
+  if (bank) {
+    if (y > doc.internal.pageSize.getHeight() - 20) { doc.addPage(); y = 20 }
+    doc.setFontSize(8)
+    doc.setFont('helvetica', 'bold'); doc.text('Payment details:', 14, y)
+    doc.setFont('helvetica', 'normal'); doc.text(doc.splitTextToSize(bank, pageW - 50), 42, y)
+  }
+
+  if (mode === 'view') return blobUrl(doc)
+  doc.save(`statement-${customer.customerCode || customer.id}-${today}.pdf`)
+  return ''
+}

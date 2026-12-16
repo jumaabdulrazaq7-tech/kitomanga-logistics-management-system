@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
 import { useAppStore } from '../store/useAppStore'
-import { canAccess, useAuthStore } from '../store/useAuthStore'
+import { canUser, useAuthStore } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
 import type { CompanyBranch, CompanySettings, ExchangeRateSource, ItemStickerSize, ShipmentType, ShippingLabelSize } from '../types'
 import { DEFAULT_SETTINGS, paymentMethodOptions } from '../types'
@@ -32,7 +32,7 @@ export default function Settings({ onNavigate }: Props) {
   const canEdit = hasPermission(currentUser?.role, 'settings.edit', currentUser?.permissionsMode, currentUser?.permissions)
   const text = (key: TextSettingKey) => ({ value: String(form[key] ?? ''), onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm(current => ({ ...current, [key]: event.target.value })), disabled: !canEdit || saving })
 
-  if (!canAccess(currentUser?.role, 'settings')) {
+  if (!canUser(currentUser, 'settings')) {
     return <div className="min-h-full flex items-center justify-center bg-slate-50 p-12"><div className="text-center"><div className="text-4xl mb-3">🔒</div><h2 className="font-semibold text-slate-800">Access Restricted</h2><p className="text-sm text-slate-500">You do not have permission to open Company Settings.</p></div></div>
   }
 
