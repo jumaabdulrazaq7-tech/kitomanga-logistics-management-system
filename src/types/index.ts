@@ -126,6 +126,34 @@ export interface CreatePaymentInput {
   idempotencyKey: string
 }
 
+/** One amount from a customer, spread over their unpaid invoices oldest first. */
+export interface CreateCustomerPaymentInput {
+  customerId: string
+  amount: number
+  currency: Currency
+  method: string
+  date: string
+  note?: string
+  idempotencyKey: string
+}
+
+export interface CustomerPaymentAllocation {
+  shipmentId: string
+  trackingNumber: string
+  invoiceNumber?: string
+  balanceBefore: number
+  amount: number
+  payment: PaymentRecord
+}
+
+export interface CustomerPaymentResult {
+  currency: Currency
+  amount: number
+  outstandingBefore: number
+  outstandingAfter: number
+  allocations: CustomerPaymentAllocation[]
+}
+
 export interface PaymentRefund {
   id: string
   paymentId: string

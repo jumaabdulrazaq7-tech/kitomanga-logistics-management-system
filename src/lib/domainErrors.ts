@@ -7,6 +7,16 @@ function technicalErrorText(error: unknown): string {
     .toLowerCase()
 }
 
+export function customerPaymentErrorMessage(error: unknown): string {
+  const text = technicalErrorText(error)
+  if (text.includes('no unpaid')) return 'This customer has nothing left to pay in that currency. Refresh the page.'
+  if (text.includes('payment exceeds')) {
+    return "This amount is more than the customer's outstanding balance. Refresh the page and try again."
+  }
+  if (text.includes('customer not found')) return 'This customer is no longer available. Refresh the page.'
+  return paymentErrorMessage(error).replace('Refresh the shipment', 'Refresh the page')
+}
+
 export function paymentErrorMessage(error: unknown): string {
   const text = technicalErrorText(error)
   if (text.includes('payment exceeds') || text.includes('outstanding invoice balance')) {

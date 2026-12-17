@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CargoExtraCharge, PaymentRecord, Shipment } from '../types/index.ts'
-import { customerAccountSummary } from './customerAccount.ts'
+import { allocateOldestFirst, customerAccountSummary } from './customerAccount.ts'
 
 const shipment = (id: string, overrides: Partial<Shipment> = {}): Shipment => ({
   id, trackingNumber: `KML-SHP-${id}`, status: 'RECEIVED', shipmentType: 'Air Cargo', cargoCategory: 'General Cargo' as Shipment['cargoCategory'],
@@ -56,4 +56,11 @@ test('last payment counts payments of deleted shipments but not voided ones', ()
     payment('4', 'zzz', '2026-12-11'),
   ], [])
   assert.equal(summary.lastPaymentAt, '2026-12-09')
+})
+
+test('a combined payment fills the oldest invoices first', () => {
+  assert.deepEqual(allocateOldestFirst([60, 200, 300], 560), [60, 200, 300])
+  assert.deepEqual(allocateOldestFirst([60, 200, 300], 160), [60, 100, 0])
+  assert.deepEqual(allocateOldestFirst([0.1, 0.2], 0.3), [0.1, 0.2])
+  assert.deepEqual(allocateOldestFirst([50], 0), [0])
 })
