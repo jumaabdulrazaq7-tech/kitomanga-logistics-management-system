@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Documents restyled to match the Horse Cargo layout
+- Invoice, payment receipt, goods received note, packing list, customer
+  statement and the 152 x 101 mm shipping label now share one layout taken
+  from the Horse Cargo app's documents: logo and company details on the left,
+  title and document number on the right, a brand-colour rule, the customer
+  and shipment facts beside a "Scan to verify document" QR box, brand-colour
+  section headings, light-grey table headers with bold TOTAL / BALANCE DUE
+  rows, a PAID / PARTIAL / UNPAID stamp, a boxed Payment Information panel
+  (only from Company Settings), signature lines and "Company / Page x of y"
+  on every page. KITOMANGA colours and verified settings are kept; no Horse
+  Cargo details are copied. The roll (thermal) label is unchanged.
+- The shipment receipt is now titled "Goods Received Note", as it is named
+  when shared. Browser checks now also download the packing list PDF.
+
 ### Brought over from the TWIGA app (2026-12-14 changes)
 - **Every staff member can update status and edit shipments.** Skipping or
   going back a stage, and every edit, still needs a reason. An Admin can take

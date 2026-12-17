@@ -5,7 +5,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QRCodeSVG } from 'qrcode.react'
 import type { Shipment, PaymentRecord, PackingList, PackingBox, PackingAllocation, CompanySettings, Customer, CargoExtraCharge, Currency } from '../types'
-import { formatAmount, CARGO_EXTRA_CHARGE_LABELS } from '../types'
+import { formatAmount, CARGO_EXTRA_CHARGE_LABELS, shipmentStatusLabel } from '../types'
 import defaultLogoUrl from '../imports/kitomanga-logo.png'
 import { allocationContexts, formatPackingQuantity } from './packing'
 import { companyLogoUrl } from './companyBranding'
@@ -83,45 +83,6 @@ export async function qrPngDataUrl(value: string, pixelSize = 200): Promise<stri
   }
 }
 
-// Draws the ONE scannable code on a document: a QR, bottom-center, with a
-// "Scan to Verify Document" / "Document No: ..." caption beneath it — per
-// the requirement that every document carry exactly one clean verification
-// code, never a barcode alongside it. Call this LAST, after all other
-// content (including any doc.addPage() calls), so it lands on whichever
-// page is actually the final one. `value` is either a resolvable URL (the
-// public tracking page, via trackingVerifyUrl — scanning it opens that
-// page) or, for documents with no resolvable backend record of their own
-// (e.g. a Packing List), a plain identifying string a generic QR scanner
-// will simply display as text.
-async function drawBottomCenterVerificationQr(
-  doc: jsPDF,
-  value: string,
-  documentNo: string,
-  options?: { sizeMm?: number; bottomMarginMm?: number; withCaption?: boolean }
-): Promise<void> {
-  const dataUrl = await qrPngDataUrl(value, 220)
-  if (!dataUrl) return
-  const sizeMm = options?.sizeMm ?? 18
-  const bottomMarginMm = options?.bottomMarginMm ?? 10
-  const withCaption = options?.withCaption ?? true
-  const pageW = doc.internal.pageSize.getWidth()
-  const pageH = doc.internal.pageSize.getHeight()
-  const x = (pageW - sizeMm) / 2
-  const y = pageH - bottomMarginMm - sizeMm
-  doc.addImage(dataUrl, 'PNG', x, y, sizeMm, sizeMm)
-  if (withCaption) {
-    doc.setFontSize(6)
-    doc.setFont('helvetica', 'normal')
-    doc.setTextColor(120, 120, 120)
-    doc.text('Scan to Verify Document', pageW / 2, y + sizeMm + 3.5, { align: 'center' })
-    doc.setFontSize(6.5)
-    doc.setFont('helvetica', 'bold')
-    doc.setTextColor(90, 90, 90)
-    doc.text(`Document No: ${documentNo}`, pageW / 2, y + sizeMm + 7.5, { align: 'center' })
-    doc.setTextColor(0, 0, 0)
-  }
-}
-
 function formatLongDate(iso: string): string {
   const d = new Date(iso.replace(/\s/, 'T'))
   return d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
@@ -159,55 +120,442 @@ export function companyContactLines(settings: CompanySettings): string[] {
   ].filter(Boolean)
 }
 
-// White header band so the full-colour logo stays legible, with the
-// company identity in brand navy and a blue/red rule underneath.
-// `logo` is pre-loaded once (async) by each caller via loadLogoBase64 and
-// passed in here, because buildPackingListPDF calls this synchronously from
-// inside loops (once per page break). Pass null for a text-only header.
-function brandHeader(doc: jsPDF, settings: CompanySettings, logo: string | null) {
-  const pageWidth = doc.internal.pageSize.width
-  const colors = documentColors(settings)
-  doc.setFillColor(255, 255, 255)
-  doc.rect(0, 0, pageWidth, 24, 'F')
-  const textX = logo ? 36 : 14
-  if (logo) doc.addImage(logo, 'PNG', 14, 3, 19, 17.5)
-  doc.setTextColor(...colors.navy)
-  doc.setFontSize(12.5)
-  doc.setFont('helvetica', 'bold')
-  doc.text(settings.companyName, textX, 9)
-  doc.setFontSize(7)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(80, 90, 105)
-  const lines = [settings.businessType, ...companyContactLines(settings)].filter(Boolean).slice(0, 3)
-  lines.forEach((line, index) => doc.text(doc.splitTextToSize(line, pageWidth - textX - 14)[0] ?? '', textX, 13.5 + index * 3.6))
-  doc.setFillColor(...colors.primary)
-  doc.rect(0, 23, pageWidth, 1.1, 'F')
-  doc.setFillColor(...colors.secondary)
-  doc.rect(0, 24.1, pageWidth * 0.28, 0.7, 'F')
-  doc.setTextColor(0, 0, 0)
-}
-
-function signatureBlock(doc: jsPDF, y: number, labels: [string, string]) {
-  const pageW = doc.internal.pageSize.getWidth()
-  const width = (pageW - 28 - 20) / 2
-  doc.setDrawColor(150, 150, 150)
-  doc.setLineWidth(0.3)
-  labels.forEach((label, index) => {
-    const x = 14 + index * (width + 20)
-    doc.line(x, y, x + width, y)
-    doc.setFontSize(7.5)
-    doc.setFont('helvetica', 'normal')
-    doc.setTextColor(90, 90, 90)
-    doc.text(label, x, y + 4)
-  })
-  doc.setTextColor(0, 0, 0)
-}
-
 function blobUrl(doc: jsPDF): string {
   return doc.output('bloburl') as unknown as string
 }
 
-// ─── Invoice (matches BESTCOM format) ─────────────────────────────────────────
+// ─── Document layout kit ──────────────────────────────────────────────────────
+//
+// Every A4 document shares one layout (modelled on the Horse Cargo documents
+// the owner asked us to match): logo and company details on the left, the
+// document title and number on the right, a brand-coloured rule, the parties
+// and shipment facts beside a "Scan to verify document" QR box, brand-coloured
+// section headings, light-grey table headers with thin row rules, bold total
+// rows, a boxed Payment Information panel, signature lines and a
+// "Company / Page x of y" footer on every page. Colours come from Company
+// Settings through documentColors(), never from hardcoded brand values.
+
+const MARGIN = 14
+const BOTTOM = 280
+const INK: Rgb = [17, 17, 17]
+const MUTED: Rgb = [85, 85, 85]
+const RULE: Rgb = [229, 232, 238]
+const HEAD_FILL: Rgb = [241, 244, 248]
+const GOOD: Rgb = [29, 138, 85]
+const BAD: Rgb = [179, 38, 30]
+const WARN: Rgb = [138, 90, 0]
+
+type Cell = string | { content: string; colSpan?: number; styles?: Record<string, unknown> }
+
+function lastY(doc: jsPDF): number {
+  return (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
+}
+
+/** Width of text drawn with extra letter spacing (jsPDF's own alignment ignores charSpace). */
+function spacedWidth(doc: jsPDF, text: string, charSpace: number): number {
+  return doc.getTextWidth(text) + charSpace * Math.max(0, text.length - 1)
+}
+
+function ensureSpace(doc: jsPDF, y: number, needed: number): number {
+  if (y + needed <= BOTTOM) return y
+  doc.addPage()
+  return 16
+}
+
+/** Header: logo + company details (left), title + number + extra lines (right), brand rule. */
+function documentHeader(doc: jsPDF, settings: CompanySettings, logo: string | null, title: string, ref: string, extra: string[] = []): number {
+  const pageW = doc.internal.pageSize.getWidth()
+  const colors = documentColors(settings)
+  const top = 12
+  let textX = MARGIN
+  let logoBottom = top
+  if (logo) {
+    let width = 20
+    let height = 20
+    try {
+      const props = doc.getImageProperties(logo)
+      height = Math.min(22, width * props.height / props.width)
+      width = height * props.width / props.height
+    } catch { /* keep the square default */ }
+    doc.addImage(logo, 'PNG', MARGIN, top, width, height)
+    textX = MARGIN + width + 4
+    logoBottom = top + height
+  }
+  const leftWidth = pageW - MARGIN - textX - 64
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(13)
+  doc.setTextColor(...colors.primary)
+  doc.text(doc.splitTextToSize(settings.companyName, leftWidth)[0] ?? '', textX, top + 5)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7.8)
+  doc.setTextColor(...MUTED)
+  let leftY = top + 10
+  for (const line of [settings.businessType, ...companyContactLines(settings)].filter(Boolean)) {
+    for (const part of doc.splitTextToSize(line, leftWidth).slice(0, 2)) {
+      doc.text(part, textX, leftY)
+      leftY += 3.7
+    }
+  }
+
+  const right = pageW - MARGIN
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(16)
+  doc.setTextColor(...colors.primary)
+  doc.text(title, right - spacedWidth(doc, title, 0.6), top + 6, { charSpace: 0.6 })
+  doc.setFont('courier', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...INK)
+  doc.text(ref, right, top + 12, { align: 'right' })
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  let rightY = top + 17
+  for (const line of extra.filter(Boolean)) {
+    doc.text(line, right, rightY, { align: 'right' })
+    rightY += 4.2
+  }
+
+  const ruleY = Math.max(logoBottom, leftY - 1.5, rightY - 2) + 3
+  doc.setDrawColor(...colors.primary)
+  doc.setLineWidth(1)
+  doc.line(MARGIN, ruleY, right, ruleY)
+  doc.setLineWidth(0.2)
+  doc.setTextColor(...INK)
+  return ruleY + 7
+}
+
+/** The bordered QR box beside the parties: "Scan to verify document" plus the document's status. */
+async function verifyBox(doc: jsPDF, value: string, y: number, status: string, statusColor: Rgb = GOOD): Promise<{ x: number; bottom: number }> {
+  const pageW = doc.internal.pageSize.getWidth()
+  const width = 40
+  const x = pageW - MARGIN - width
+  const qr = await qrPngDataUrl(value, 240)
+  const height = 47
+  doc.setDrawColor(...RULE)
+  doc.setLineWidth(0.3)
+  doc.roundedRect(x, y, width, height, 2, 2)
+  if (qr) doc.addImage(qr, 'PNG', x + 5, y + 3, 30, 30)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7)
+  doc.setTextColor(68, 68, 68)
+  doc.text('Scan to verify document', x + width / 2, y + 38, { align: 'center' })
+  doc.setFont('helvetica', 'bold')
+  doc.setTextColor(...statusColor)
+  doc.text(status, x + width / 2, y + 42.5, { align: 'center' })
+  doc.setTextColor(...INK)
+  return { x, bottom: y + height }
+}
+
+/** Side-by-side party columns: small grey uppercase heading, bold first line, then details. */
+function partyColumns(doc: jsPDF, x: number, y: number, width: number, columns: Array<{ heading: string; lines: string[] }>): number {
+  const columnWidth = width / columns.length
+  let end = y
+  columns.forEach((column, index) => {
+    const cx = x + index * columnWidth
+    let cy = y
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(7.5)
+    doc.setTextColor(119, 119, 119)
+    doc.text(column.heading.toUpperCase(), cx, cy, { charSpace: 0.3 })
+    cy += 5
+    column.lines.filter(Boolean).forEach((line, n) => {
+      doc.setFont('helvetica', n === 0 ? 'bold' : 'normal')
+      doc.setFontSize(n === 0 ? 9.5 : 8.8)
+      doc.setTextColor(...INK)
+      for (const part of doc.splitTextToSize(line, columnWidth - 4)) {
+        doc.text(part, cx, cy)
+        cy += 4.3
+      }
+    })
+    end = Math.max(end, cy)
+  })
+  return end + 2
+}
+
+/** A row of labelled facts (Shipment | Mode | Route | Status) with a rule beneath. */
+function factRow(doc: jsPDF, x: number, y: number, width: number, cells: Array<[string, string]>): number {
+  const cellWidth = width / cells.length
+  let end = y
+  cells.forEach(([label, value], index) => {
+    const cx = x + index * cellWidth + 2
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8.8)
+    doc.setTextColor(...INK)
+    doc.text(label, cx, y + 4)
+    doc.setFont('helvetica', 'normal')
+    let cy = y + 8.5
+    for (const part of doc.splitTextToSize(value || '—', cellWidth - 4)) {
+      doc.text(part, cx, cy)
+      cy += 4.2
+    }
+    end = Math.max(end, cy)
+  })
+  doc.setDrawColor(...RULE)
+  doc.line(x, end, x + width, end)
+  return end + 3
+}
+
+/** Key/value rows (label left, value right), as on the receipt. */
+function keyValueTable(doc: jsPDF, y: number, width: number, rows: Array<[string, string, ('total' | 'alert')?]>): number {
+  autoTable(doc, {
+    startY: y,
+    body: rows.map(([label, value]) => [label, value]),
+    theme: 'plain',
+    styles: { font: 'helvetica', fontSize: 9, cellPadding: { top: 2.3, bottom: 2.3, left: 2, right: 2 }, textColor: INK, lineColor: RULE, lineWidth: { bottom: 0.2 } },
+    columnStyles: { 0: { cellWidth: 48, textColor: MUTED }, 1: { fontStyle: 'normal' } },
+    tableWidth: width,
+    margin: { left: MARGIN, right: doc.internal.pageSize.getWidth() - MARGIN - width },
+    didParseCell: data => {
+      const kind = rows[data.row.index]?.[2]
+      if (kind === 'total') {
+        data.cell.styles.fontStyle = 'bold'
+        data.cell.styles.textColor = INK
+        data.cell.styles.lineWidth = { top: 0.5, bottom: 0.2 }
+        data.cell.styles.lineColor = [51, 51, 51]
+        if (data.column.index === 1) data.cell.styles.fontSize = 13
+      }
+      if (kind === 'alert' && data.column.index === 1) {
+        data.cell.styles.fontStyle = 'bold'
+        data.cell.styles.textColor = BAD
+      }
+    },
+  })
+  return lastY(doc) + 4
+}
+
+function sectionTitle(doc: jsPDF, settings: CompanySettings, y: number, title: string): number {
+  y = ensureSpace(doc, y, 22)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10.5)
+  doc.setTextColor(...documentColors(settings).primary)
+  doc.text(title.toUpperCase(), MARGIN, y + 2)
+  doc.setTextColor(...INK)
+  return y + 5
+}
+
+function note(doc: jsPDF, y: number, text: string, size = 7.8): number {
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(size)
+  doc.setTextColor(...MUTED)
+  const width = doc.internal.pageSize.getWidth() - MARGIN * 2
+  for (const line of doc.splitTextToSize(text, width)) {
+    y = ensureSpace(doc, y, 4)
+    doc.text(line, MARGIN, y)
+    y += size * 0.45
+  }
+  doc.setTextColor(...INK)
+  return y + 1.5
+}
+
+/** Table in the shared style. Rows whose index is in `totalRows` are bold with a dark rule above. */
+function documentTable(doc: jsPDF, y: number, head: string[], body: Cell[][], options: {
+  totalRows?: number[]
+  rightAligned?: number[]
+  widths?: Record<number, number>
+  fontSize?: number
+} = {}): number {
+  const columnStyles: Record<number, Record<string, unknown>> = {}
+  options.rightAligned?.forEach(index => { columnStyles[index] = { ...columnStyles[index], halign: 'right' } })
+  Object.entries(options.widths ?? {}).forEach(([index, width]) => { columnStyles[Number(index)] = { ...columnStyles[Number(index)], cellWidth: width } })
+  autoTable(doc, {
+    startY: y,
+    head: [head],
+    body,
+    theme: 'plain',
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
+    styles: { font: 'helvetica', fontSize: options.fontSize ?? 8.8, cellPadding: { top: 2.4, bottom: 2.4, left: 2.2, right: 2.2 }, textColor: INK, lineColor: RULE, lineWidth: { bottom: 0.2 }, overflow: 'linebreak' },
+    headStyles: { fillColor: HEAD_FILL, fontStyle: 'bold', fontSize: (options.fontSize ?? 8.8) - 0.8, textColor: [20, 20, 20], lineColor: [204, 204, 221], lineWidth: { bottom: 0.3 } },
+    columnStyles,
+    margin: { left: MARGIN, right: MARGIN, top: 16, bottom: 18 },
+    didParseCell: data => {
+      if (data.section === 'head' && options.rightAligned?.includes(data.column.index)) data.cell.styles.halign = 'right'
+      if (data.section === 'body' && options.totalRows?.includes(data.row.index)) {
+        data.cell.styles.fontStyle = 'bold'
+        data.cell.styles.lineWidth = { top: 0.5, bottom: 0.2 }
+        data.cell.styles.lineColor = [51, 51, 51]
+      }
+    },
+  })
+  return lastY(doc) + 5
+}
+
+/** A bordered stamp such as PAID / PARTIAL / UNPAID / VOID. */
+function stamp(doc: jsPDF, text: string, color: Rgb, x: number, y: number) {
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(15)
+  const width = spacedWidth(doc, text, 0.6) + 9
+  doc.setDrawColor(...color)
+  doc.setLineWidth(0.7)
+  doc.roundedRect(x - width, y - 7, width, 10, 1.5, 1.5)
+  doc.setTextColor(...color)
+  doc.text(text, x - width / 2 - spacedWidth(doc, text, 0.6) / 2, y, { charSpace: 0.6 })
+  doc.setLineWidth(0.2)
+  doc.setTextColor(...INK)
+}
+
+/** Boxed "Payment Information" panel built only from what an administrator has configured. */
+function paymentInformation(doc: jsPDF, settings: CompanySettings, y: number): number {
+  const columns: Array<{ heading: string; rows: Array<[string, string]> }> = []
+  const bankRows: Array<[string, string]> = ([
+    ['Account Name:', settings.bankAccountName],
+    ['Account Number:', settings.bankAccount],
+    ['Bank:', settings.bankName],
+    ['SWIFT:', settings.bankSwift],
+    ['IBAN:', settings.iban],
+  ] as Array<[string, string]>).filter(([, value]) => Boolean(value?.trim()))
+  if (bankRows.length) columns.push({ heading: settings.bankName || 'Bank', rows: bankRows })
+  if (settings.paymentInstructions?.trim()) columns.push({ heading: 'How to pay', rows: [['', settings.paymentInstructions.trim()]] })
+  if (!columns.length) return y
+
+  const pageW = doc.internal.pageSize.getWidth()
+  const colors = documentColors(settings)
+  const width = pageW - MARGIN * 2
+  const columnWidth = (width - 10) / Math.max(columns.length, 2)
+  const measure = (column: typeof columns[number]) => column.rows.reduce((height, [label, value]) =>
+    height + (label ? 4 : 0) + doc.splitTextToSize(value, columnWidth - 4).length * 3.8 + 1.5, 6)
+  doc.setFontSize(8.3)
+  const innerHeight = Math.max(...columns.map(measure))
+  const boxHeight = innerHeight + 9
+  y = ensureSpace(doc, y, boxHeight + 4)
+  doc.setDrawColor(...colors.primary)
+  doc.setLineWidth(0.25)
+  doc.roundedRect(MARGIN, y, width, boxHeight, 1.5, 1.5)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10.5)
+  doc.setTextColor(...colors.primary)
+  doc.text('PAYMENT INFORMATION', MARGIN + 5, y + 7)
+  columns.forEach((column, index) => {
+    const cx = MARGIN + 5 + index * columnWidth
+    let cy = y + 13.5
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8.5)
+    doc.setTextColor(...colors.primary)
+    doc.text(column.heading.toUpperCase(), cx, cy)
+    cy += 5
+    for (const [label, value] of column.rows) {
+      if (label) {
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(7.8)
+        doc.setTextColor(...INK)
+        doc.text(label, cx, cy)
+        cy += 3.8
+      }
+      doc.setFont('helvetica', label ? 'bold' : 'normal')
+      doc.setFontSize(8.3)
+      doc.setTextColor(...INK)
+      for (const part of doc.splitTextToSize(value, columnWidth - 4)) {
+        doc.text(part, cx, cy)
+        cy += 3.8
+      }
+      cy += 1.5
+    }
+  })
+  doc.setLineWidth(0.2)
+  doc.setTextColor(...INK)
+  return y + boxHeight + 6
+}
+
+function signatureLines(doc: jsPDF, y: number, labels: [string, string]): number {
+  y = ensureSpace(doc, y + 14, 10)
+  const pageW = doc.internal.pageSize.getWidth()
+  const width = (pageW - MARGIN * 2 - 20) / 2
+  doc.setDrawColor(51, 51, 51)
+  doc.setLineWidth(0.3)
+  labels.forEach((label, index) => {
+    const x = MARGIN + index * (width + 20)
+    doc.line(x, y, x + width, y)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8.5)
+    doc.setTextColor(...INK)
+    doc.text(label, x, y + 4.5)
+  })
+  doc.setLineWidth(0.2)
+  return y + 10
+}
+
+/** Grey footer text above a thin rule (terms, footer text, tracking link). */
+function footerNotes(doc: jsPDF, y: number, lines: string[]): number {
+  const text = lines.filter(Boolean)
+  if (!text.length) return y
+  y = ensureSpace(doc, y + 4, 12)
+  doc.setDrawColor(221, 221, 221)
+  doc.line(MARGIN, y, doc.internal.pageSize.getWidth() - MARGIN, y)
+  return note(doc, y + 4.5, text.join('\n'), 7.6)
+}
+
+/** "Company / Page x of y" on every page, like the reference documents. */
+function pageFooters(doc: jsPDF, settings: CompanySettings) {
+  const pageW = doc.internal.pageSize.getWidth()
+  const pageH = doc.internal.pageSize.getHeight()
+  const count = doc.getNumberOfPages()
+  for (let page = 1; page <= count; page++) {
+    doc.setPage(page)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(100, 100, 100)
+    doc.text(`Generated ${formatLongDate(new Date().toISOString())}`, MARGIN, pageH - 7)
+    doc.text(`${settings.companyName} / Page ${page} of ${count}`, pageW - MARGIN, pageH - 7, { align: 'right' })
+  }
+  doc.setTextColor(...INK)
+}
+
+function shortDate(iso: string | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso.replace(/\s/, 'T'))
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+function routeText(shipment: Shipment, settings: CompanySettings): string {
+  const destination = [shipment.destinationCity, shipment.destination || settings.defaultDestinationCountry].filter(Boolean).join(', ')
+  return `${shipment.origin || '—'} > ${destination || '—'}`
+}
+
+function customerLines(shipment: Shipment, customer: Customer | undefined): string[] {
+  return [
+    shipment.customerNameSnapshot || customer?.company || customer?.name || 'Customer',
+    customer?.company && customer.name && customer.company !== customer.name ? customer.name : '',
+    shipment.customerPhoneSnapshot || customer?.phone || '',
+    shipment.customerEmailSnapshot || customer?.email || '',
+    [customer?.address, customer?.city].map(part => part?.trim()).filter(Boolean).join(', '),
+    customer?.customerCode ? `Customer No: ${customer.customerCode}` : '',
+  ].filter(Boolean)
+}
+
+function cargoSummary(shipment: Shipment): string {
+  return [
+    shipment.description,
+    `${shipment.pcs} pcs`,
+    shipment.weightKg ? `${shipment.weightKg} kg` : '',
+    shipment.volumeCbm ? `${shipment.volumeCbm} CBM` : '',
+    shipment.cargoCategory,
+  ].filter(Boolean).join(' / ')
+}
+
+/** Parties + shipment facts on the left, verification QR box on the right. Returns the y below both. */
+async function partiesWithVerification(
+  doc: jsPDF,
+  y: number,
+  columns: Array<{ heading: string; lines: string[] }>,
+  facts: Array<[string, string]> | null,
+  qrValue: string,
+  status: string,
+  statusColor?: Rgb,
+): Promise<number> {
+  const box = await verifyBox(doc, qrValue, y - 3, status, statusColor)
+  const width = box.x - MARGIN - 5
+  let left = partyColumns(doc, MARGIN, y, width, columns)
+  if (facts) left = factRow(doc, MARGIN, left, width, facts)
+  return Math.max(left, box.bottom) + 5
+}
+
+function statusStamp(status: string): { text: string; color: Rgb } {
+  if (status === 'Paid') return { text: 'PAID', color: GOOD }
+  if (status === 'Partially Paid') return { text: 'PARTIAL', color: WARN }
+  return { text: 'UNPAID', color: BAD }
+}
+
+// ─── Invoice ──────────────────────────────────────────────────────────────────
 
 export async function generateInvoicePDF(
   shipment: Shipment,
@@ -218,264 +566,119 @@ export async function generateInvoicePDF(
   mode: 'download' | 'view' = 'view'
 ): Promise<string> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
-  const pageW = doc.internal.pageSize.width
+  const pageW = doc.internal.pageSize.getWidth()
   const invoiceCurrency = shipment.invoiceCurrency ?? shipment.currency
   const baseInvoiceTotal = shipment.invoiceAmount ?? shipment.totalAmount
   const financial = shipmentFinancialSummary(baseInvoiceTotal, shipment.amountPaid, extraCharges)
-  const payStatus = financial.paymentStatus
-
-  // ── Logo (top-left) ──
+  const invoiceNo = shipment.invoiceNumber || shipment.trackingNumber
+  const revision = shipment.invoiceRevision ?? 1
   const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
-  if (logo) {
-    doc.addImage(logo, 'PNG', 14, 8, 50, 22)
-  } else {
-    doc.setFontSize(18)
-    doc.setFont('helvetica', 'bold')
-    doc.setTextColor(...documentColors(settings).navy)
-    doc.text(settings.companyName, 14, 22)
-  }
 
-  // ── Company info (top-right): verified details from Company Settings ──
-  const rx = pageW - 14
-  doc.setTextColor(...documentColors(settings).navy)
-  doc.setFontSize(13)
-  doc.setFont('helvetica', 'bold')
-  doc.text(settings.companyName, rx, 12, { align: 'right' })
-  doc.setFontSize(7.5)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(60, 60, 60)
-  companyContactLines(settings).slice(0, 3).forEach((line, index) => {
-    doc.text(doc.splitTextToSize(line, 72)[0] ?? '', rx, 17 + index * 4, { align: 'right' })
-  })
+  let y = documentHeader(doc, settings, logo, 'INVOICE', invoiceNo, [
+    shortDate(shipment.createdAt),
+    revision > 1 ? `Revision ${revision} / ${shortDate(shipment.invoiceAmendedAt || shipment.createdAt)}` : '',
+  ])
 
-  // ── UNPAID / PAID stamp ──
-  const isPaid = payStatus === 'Paid'
-  const isPartial = payStatus === 'Partially Paid'
-  const stampText = isPaid ? 'PAID' : isPartial ? 'PARTIAL' : 'UNPAID'
-  const stampR = isPaid ? 22 : isPartial ? 180 : 220
-  const stampG = isPaid ? 163 : isPartial ? 120 : 38
-  const stampB = isPaid ? 74 : isPartial ? 11 : 38
+  y = await partiesWithVerification(doc, y,
+    [
+      { heading: 'Invoiced to', lines: customerLines(shipment, customer) },
+      { heading: 'Deliver to', lines: [shipment.destinationCity || '—', shipment.destination || settings.defaultDestinationCountry, shipment.serviceType] },
+    ],
+    [['Shipment', shipment.trackingNumber], ['Mode', shipment.shipmentType.toUpperCase()], ['Route', routeText(shipment, settings)], ['Status', shipmentStatusLabel(shipment.status)]],
+    trackingVerifyUrl(shipment.trackingNumber, undefined, { invoice: shipment.invoiceNumber || undefined }),
+    revision > 1 ? `Issued / Revision ${revision}` : 'Issued',
+  )
 
-  doc.setFontSize(24)
-  doc.setFont('helvetica', 'bold')
-  doc.setTextColor(stampR, stampG, stampB)
-  doc.text(stampText, pageW / 2, 24, { align: 'center' })
-  doc.setTextColor(0, 0, 0)
-
-  // ── Horizontal divider ──
-  doc.setDrawColor(...documentColors(settings).primary)
-  doc.setLineWidth(0.6)
-  doc.line(14, 36, pageW - 14, 36)
-
-  // ── Invoice header band ──
-  doc.setFillColor(245, 246, 248)
-  doc.rect(14, 38, pageW - 28, 24, 'F')
-  doc.setDrawColor(210, 210, 215)
-  doc.setLineWidth(0.3)
-  doc.rect(14, 38, pageW - 28, 24)
-
-  doc.setTextColor(0, 0, 0)
-  doc.setFontSize(14)
-  doc.setFont('helvetica', 'bold')
-  doc.text(`Invoice #${shipment.invoiceNumber || shipment.trackingNumber}`, 18, 47)
-  doc.setFontSize(9)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(60, 60, 60)
-  doc.text(`Invoice Date: ${formatLongDate(shipment.createdAt)}`, 18, 54)
-  doc.text(`Due Date: ${formatLongDate(shipment.createdAt)}`, 18, 59)
-  if ((shipment.invoiceRevision ?? 1) > 1) {
-    doc.text(`Revision ${shipment.invoiceRevision} | Revised: ${formatLongDate(shipment.invoiceAmendedAt || shipment.createdAt)}`, rx, 59, { align: 'right' })
-  }
-
-  // ── Invoiced To ──
-  let y = 72
   doc.setFontSize(9)
   doc.setFont('helvetica', 'bold')
-  doc.setTextColor(0, 0, 0)
-  doc.text('Invoiced To', 14, y); y += 6
+  doc.text('Cargo:', MARGIN, y)
   doc.setFont('helvetica', 'normal')
-  doc.setTextColor(40, 40, 40)
-  const lines = [
-    shipment.customerNameSnapshot || customer?.company,
-    customer?.customerCode ? `Customer No: ${customer.customerCode}` : null,
-    shipment.customerPhoneSnapshot ? `Phone: ${shipment.customerPhoneSnapshot}` : customer?.phone ? `Phone: ${customer.phone}` : null,
-    shipment.customerEmailSnapshot ? `Email: ${shipment.customerEmailSnapshot}` : customer?.email ? `Email: ${customer.email}` : null,
-    customer?.address || null,
-    customer?.city ? `${customer.city}, Tanzania` : 'Tanzania',
-    'Tanzania',
-  ].filter(Boolean) as string[]
-  lines.forEach(line => { doc.text(line, 14, y); y += 5 })
+  doc.text(doc.splitTextToSize(cargoSummary(shipment), pageW - MARGIN * 2 - 14), MARGIN + 12, y)
+  y += 7
 
-  y += 6
-
-  // ── Cargo items ──
-  // Items charged per piece (e.g. phones) show their price; the rest are
-  // covered by the weight/CBM charge.
+  // ── Cargo items: pieces charged per item show their price; the rest are
+  //    covered by the weight/CBM freight below. ──
   const perItemTotal = shipment.perItemAmountUsd ?? 0
   const hasPerItem = shipment.items.some(item => item.chargeBasis === 'PER_ITEM')
   const allPerItem = hasPerItem && shipment.items.every(item => item.chargeBasis === 'PER_ITEM')
   const unitLabel = shipment.pricingUnit || 'unit'
-  const cargoRows = shipment.items.length > 0
+  const cargoRows: Cell[][] = shipment.items.length > 0
     ? shipment.items.map(item => {
-      const row = [String(item.itemNumber), item.description, String(item.quantity), item.unit]
+      const row: Cell[] = [String(item.itemNumber), item.description, `${item.quantity} ${item.unit}`]
       if (!hasPerItem) return row
       return item.chargeBasis === 'PER_ITEM'
         ? [...row, `${formatAmount(item.unitPrice ?? item.unitPriceUsd ?? 0, item.priceCurrency ?? 'USD')} / piece`, formatAmount(Number(itemLineInCurrency(item, item.priceCurrency ?? 'USD', 1)), item.priceCurrency ?? 'USD')]
         : [...row, `By ${unitLabel}`, 'In freight']
     })
-    : [['1', shipment.description, String(shipment.pcs), 'PCS']]
+    : [['1', shipment.description, `${shipment.pcs} PCS`]]
+  y = sectionTitle(doc, settings, y, 'Cargo items')
+  y = documentTable(doc, y,
+    hasPerItem ? ['ITEM NO.', 'ITEM DESCRIPTION', 'QTY', 'CHARGED', 'AMOUNT'] : ['ITEM NO.', 'ITEM DESCRIPTION', 'QTY'],
+    cargoRows,
+    { rightAligned: hasPerItem ? [2, 4] : [2], widths: hasPerItem ? { 0: 22, 2: 26, 3: 34, 4: 30 } : { 0: 24, 2: 34 } })
 
-  autoTable(doc, {
-    startY: y,
-    head: [hasPerItem ? ['No.', 'Cargo Item', 'Quantity', 'Unit', 'Charged', 'Amount'] : ['No.', 'Cargo Item', 'Quantity', 'Unit']],
-    body: cargoRows,
-    styles: { fontSize: 8, cellPadding: 3 },
-    headStyles: { fillColor: documentColors(settings).navy },
-    margin: { left: 14, right: 14 },
-  })
-
-  y = (doc as any).lastAutoTable.finalY + 5
-
-  const measurement = shipment.pricingUnit === 'CBM'
-    ? `${shipment.volumeCbm} CBM`
-    : `${shipment.weightKg} KG`
+  // ── Freight & charges ──
+  const measurement = shipment.pricingUnit === 'CBM' ? shipment.volumeCbm : shipment.weightKg
   const appliedRate = shipment.appliedRateUsd ?? shipment.baseRate
-  const weightDescription = `${measurement} × USD ${appliedRate}/${unitLabel}`
-  const freightDescription = allPerItem
+  const freightAmount = baseInvoiceTotal + shipment.discount - shipment.otherCharges
+  const freightLabel = allPerItem
     ? `${shipment.shipmentType} — charged per piece`
     : hasPerItem
-      ? `${shipment.shipmentType} — ${weightDescription} + items charged per piece`
-      : `${shipment.shipmentType} — ${weightDescription}`
-  const billableChargeRows = extraCharges
-    .filter(charge => charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer')
-    .map(charge => [
-      charge.chargeType === 'other' ? charge.customLabel || 'Other' : CARGO_EXTRA_CHARGE_LABELS[charge.chargeType],
-      formatAmount(charge.amount, charge.currency),
-    ])
-  const financialRows = [
-    ['Shipping Method', shipment.shipmentType],
-    ['Shipping Calculation', freightDescription],
-    ...(hasPerItem ? [['Charged per piece USD', formatAmount(perItemTotal, 'USD')]] : []),
-    ['Base Amount USD', formatAmount(shipment.baseAmountUsd ?? shipment.baseRate, 'USD')],
-    ['Selected Invoice Currency', invoiceCurrency],
-    ['Exchange Rate Used', shipment.selectedExchangeRate ? `1 USD = ${shipment.selectedExchangeRate} ${invoiceCurrency}` : 'Not applicable'],
-    ['Exchange Rate Date', shipment.exchangeRateDate || 'Not applicable'],
-    ['Freight', formatAmount(baseInvoiceTotal + shipment.discount - shipment.otherCharges, invoiceCurrency)],
-    ...(shipment.otherCharges > 0 ? [['Other Charges', formatAmount(shipment.otherCharges, invoiceCurrency)]] : []),
-    ...(shipment.discount > 0 ? [['Discount', formatAmount(-shipment.discount, invoiceCurrency)]] : []),
-    ...(shipment.discount > 0 || billableChargeRows.length > 0 ? [['Net Invoice', formatAmount(financial.baseShipmentCharges, invoiceCurrency)]] : []),
-    ...billableChargeRows,
+      ? `${shipment.shipmentType} freight + items charged per piece`
+      : `${shipment.shipmentType} freight`
+  const chargeRows: Cell[][] = [
+    [freightLabel, allPerItem ? '—' : `${measurement} ${unitLabel}`, allPerItem ? '—' : `USD ${appliedRate} / ${unitLabel}`, formatAmount(freightAmount, invoiceCurrency)],
   ]
-
-  autoTable(doc, {
-    startY: y,
-    head: [['Financial Summary', 'Value']],
-    body: financialRows,
-    foot: [
-      [{ content: 'TOTAL DUE', styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 242, 245] } }, { content: formatAmount(financial.totalDue, invoiceCurrency), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 242, 245] } }],
-    ],
-    styles: { fontSize: 8.5, cellPadding: 2.4, lineColor: [200, 200, 200], lineWidth: 0.3 },
-    headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', lineColor: [200, 200, 200], lineWidth: 0.3 },
-    footStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], lineColor: [200, 200, 200], lineWidth: 0.3 },
-    columnStyles: {
-      0: { cellWidth: 'auto' },
-      1: { cellWidth: 48, halign: 'right' },
-    },
-    tableLineColor: [200, 200, 200],
-    tableLineWidth: 0.3,
-    margin: { left: 14, right: 14 },
-  })
-
-  y = (doc as any).lastAutoTable.finalY + 6
-
-  // ── Transactions heading ──
-  if (y > doc.internal.pageSize.getHeight() - 65) { doc.addPage(); y = 20 }
-  doc.setFontSize(13)
-  doc.setFont('helvetica', 'bold')
-  doc.setTextColor(0, 0, 0)
-  doc.text('Transactions', 14, y); y += 5
-
-  const postedPayments = payments.filter(payment => payment.status === 'POSTED' || payment.status === undefined)
-  const txRows = postedPayments.length > 0
-    ? postedPayments.map(p => [p.date, p.method, p.receiptNumber, formatAmount(p.amount, p.currency)])
-    : [['', '', 'No Related Transactions Found', '']]
-
-  autoTable(doc, {
-    startY: y,
-    head: [['Transaction Date', 'Gateway', 'Transaction ID', 'Amount']],
-    body: txRows,
-    foot: [
-      [
-        { content: '', colSpan: 2 },
-        { content: 'Balance', styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 242, 245] } },
-        { content: formatAmount(Math.max(0, financial.balance), invoiceCurrency), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 242, 245] } },
-      ],
-    ],
-    styles: { fontSize: 8, cellPadding: 3, lineColor: [200, 200, 200], lineWidth: 0.3 },
-    headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', lineColor: [200, 200, 200], lineWidth: 0.3 },
-    footStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], lineColor: [200, 200, 200], lineWidth: 0.3 },
-    tableLineColor: [200, 200, 200],
-    tableLineWidth: 0.3,
-    margin: { left: 14, right: 14 },
-  })
-
-  y = (doc as any).lastAutoTable.finalY + 6
-
-  // ── Payment information (only what an administrator has configured) ──
-  const bankLines = [
-    settings.bankName && `Bank: ${settings.bankName}`,
-    settings.bankAccountName && `Account Name: ${settings.bankAccountName}`,
-    settings.bankAccount && `Account No: ${settings.bankAccount}`,
-    settings.bankSwift && `SWIFT: ${settings.bankSwift}`,
-    settings.iban && `IBAN: ${settings.iban}`,
-  ].filter(Boolean) as string[]
-  const paymentText = [bankLines.join(' | '), settings.paymentInstructions].filter(Boolean)
-  if (paymentText.length) {
-    if (y > doc.internal.pageSize.getHeight() - 75) { doc.addPage(); y = 20 }
-    doc.setFontSize(9)
-    doc.setFont('helvetica', 'bold')
-    doc.setTextColor(...documentColors(settings).navy)
-    doc.text('Payment Information', 14, y); y += 4.5
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(8)
-    doc.setTextColor(60, 60, 60)
-    for (const block of paymentText) {
-      const wrapped = doc.splitTextToSize(block, pageW - 28)
-      doc.text(wrapped, 14, y); y += wrapped.length * 3.6 + 1
-    }
-    y += 2
-  }
-  const footerText = [settings.invoiceFooter, settings.termsAndConditions].filter(Boolean).join('\n')
-  if (footerText) {
-    if (y > doc.internal.pageSize.getHeight() - 60) { doc.addPage(); y = 20 }
-    doc.setFontSize(7)
-    doc.setTextColor(110, 110, 110)
-    const wrapped = doc.splitTextToSize(footerText, pageW - 28).slice(0, 8)
-    doc.text(wrapped, 14, y); y += wrapped.length * 3 + 2
-  }
-
-  if (y + 22 > doc.internal.pageSize.getHeight() - 34) { doc.addPage(); y = 20 }
-  signatureBlock(doc, y + 12, ['Authorised Signature & Stamp', 'Customer Signature'])
-  y += 22
-
-  // ── Footer ──
-  doc.setFontSize(8)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(120, 120, 120)
-  doc.text(`PDF Generated on ${formatLongDate(new Date().toISOString())}`, pageW / 2, y, { align: 'center' })
-  doc.setFontSize(7)
-  doc.text(`${settings.companyName} Management System`, pageW / 2, y + 5, { align: 'center' })
-
-  // ── Verification QR (the ONE scannable code on this document — no
-  //    barcode; bottom-center, encodes the invoice's tracking-verify URL) ──
-  await drawBottomCenterVerificationQr(
-    doc,
-    trackingVerifyUrl(shipment.trackingNumber, undefined, { invoice: shipment.invoiceNumber || undefined }),
-    shipment.invoiceNumber || shipment.trackingNumber
+  if (shipment.otherCharges > 0) chargeRows.push(['Other charges', '', '', formatAmount(shipment.otherCharges, invoiceCurrency)])
+  if (shipment.discount > 0) chargeRows.push([`Discount${shipment.discountReason ? ` (${shipment.discountReason})` : ''}`, '', '', formatAmount(-shipment.discount, invoiceCurrency)])
+  extraCharges
+    .filter(charge => charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer')
+    .forEach(charge => chargeRows.push([
+      charge.chargeType === 'other' ? charge.customLabel || 'Other' : CARGO_EXTRA_CHARGE_LABELS[charge.chargeType],
+      '', '', formatAmount(charge.amount, charge.currency),
+    ]))
+  const totalIndex = chargeRows.length
+  chargeRows.push(
+    [{ content: 'TOTAL', colSpan: 3 }, formatAmount(financial.totalDue, invoiceCurrency)],
+    [{ content: 'Paid', colSpan: 3 }, formatAmount(shipment.amountPaid, invoiceCurrency)],
+    [{ content: 'BALANCE DUE', colSpan: 3 }, formatAmount(Math.max(0, financial.balance), invoiceCurrency)],
   )
+  y = sectionTitle(doc, settings, y, 'Freight & charges')
+  y = note(doc, y + 1.5, 'Freight is billed by CBM or kg. Cargo items are listed separately.')
+  y = documentTable(doc, y - 1,
+    ['DESCRIPTION', 'QTY', 'BILLED RATE', `AMOUNT (${invoiceCurrency})`],
+    chargeRows,
+    { rightAligned: [1, 2, 3], widths: { 1: 26, 2: 34, 3: 38 }, totalRows: [totalIndex, totalIndex + 2] })
+
+  const notes: string[] = []
+  if (hasPerItem) notes.push(`Includes items charged per piece: ${formatAmount(perItemTotal, 'USD')}.`)
+  if (invoiceCurrency !== 'USD' && shipment.selectedExchangeRate) {
+    notes.push(`Freight rates are quoted in USD. Exchange rate applied to this invoice: 1 USD = ${shipment.selectedExchangeRate} ${invoiceCurrency}${shipment.exchangeRateDate ? ` (${shipment.exchangeRateDate})` : ''}. Base amount in USD: ${formatAmount(shipment.baseAmountUsd ?? shipment.baseRate, 'USD')}.`)
+  }
+  if (notes.length) y = note(doc, y, notes.join(' '), 8)
+
+  const paid = statusStamp(financial.paymentStatus)
+  y = ensureSpace(doc, y, 14)
+  stamp(doc, paid.text, paid.color, pageW - MARGIN, y + 6)
+  y += 14
+
+  // ── Transactions ──
+  const postedPayments = payments.filter(payment => payment.status === 'POSTED' || payment.status === undefined)
+  if (postedPayments.length) {
+    y = sectionTitle(doc, settings, y, 'Payments received')
+    y = documentTable(doc, y,
+      ['DATE', 'METHOD', 'RECEIPT NO.', 'AMOUNT'],
+      postedPayments.map(payment => [shortDate(payment.date), payment.method, payment.receiptNumber, formatAmount(payment.amount, payment.currency)]),
+      { rightAligned: [3], widths: { 0: 32, 3: 38 } })
+  }
+
+  y = paymentInformation(doc, settings, y)
+  y = signatureLines(doc, y, ['Authorised signature & stamp', 'Customer signature'])
+  footerNotes(doc, y, [settings.invoiceFooter, settings.termsAndConditions, `Track: ${trackingVerifyUrl(shipment.trackingNumber)}`])
+  pageFooters(doc, settings)
 
   if (mode === 'download') {
-    doc.save(`invoice-${shipment.trackingNumber}-r${shipment.invoiceRevision ?? 1}.pdf`)
+    doc.save(`invoice-${shipment.trackingNumber}-r${revision}.pdf`)
     return ''
   }
   return blobUrl(doc)
@@ -490,97 +693,59 @@ export async function printShippingLabel(
   mode: 'download' | 'view' = 'download'
 ): Promise<string> {
   if (settings.shippingLabelSize === 'roll') return printRollShippingLabel(shipment, customer, settings, mode)
+  // 152 x 101 mm sticker: black on white with a heavy border, large type for
+  // the warehouse and one QR (the tracking-verify link) on the right.
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [152, 101] })
-  const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
-  doc.setFillColor(248, 249, 250)
-  doc.rect(0, 0, 152, 101, 'F')
-  const labelColors = documentColors(settings)
-  doc.setFillColor(...labelColors.navy)
-  doc.rect(0, 0, 152, 18, 'F')
-  doc.setFillColor(...labelColors.secondary)
-  doc.rect(0, 18, 152, 0.8, 'F')
-  if (logo) {
-    // White plate keeps the full-colour logo legible on the navy band.
-    doc.setFillColor(255, 255, 255)
-    doc.roundedRect(124, 1.5, 21, 15, 1.5, 1.5, 'F')
-    doc.addImage(logo, 'PNG', 126, 2.2, 16.3, 13.6)
+  const fit = (value: string, size: number, maxWidth: number) => {
+    doc.setFontSize(size)
+    let text = value
+    while (text.length > 1 && doc.getTextWidth(text) > maxWidth) text = text.slice(0, -1)
+    return text === value ? text : `${text.slice(0, -1)}…`
   }
-  doc.setTextColor(255, 255, 255)
-  doc.setFontSize(11)
-  doc.setFont('helvetica', 'bold')
-  doc.text(settings.companyName, 8, 8)
-  doc.setFontSize(7)
-  doc.setFont('helvetica', 'normal')
-  doc.text('SHIPPING LABEL', 8, 13)
+  doc.setDrawColor(0, 0, 0)
+  doc.setLineWidth(0.9)
+  doc.roundedRect(4, 4, 144, 93, 2.5, 2.5)
   doc.setTextColor(0, 0, 0)
-  doc.setFontSize(14)
+  const textWidth = 92
   doc.setFont('helvetica', 'bold')
-  doc.text(shipment.trackingNumber, 8, 24)
-  // This physical 152x101mm sticker is already packed edge-to-edge (FROM/TO,
-  // weight/volume/pieces, consignee) with no room left for a second,
-  // bottom-center QR band without cramping content that's genuinely needed
-  // on a warehouse box label. It keeps its single QR here, top-right, as
-  // its one scannable code — the barcode below (the actual duplicate) is
-  // what's removed.
-  const labelQr = await qrPngDataUrl(trackingVerifyUrl(shipment.trackingNumber), 160)
-  if (labelQr) {
-    doc.addImage(labelQr, 'PNG', 120, 20, 24, 24)
-  } else {
-    doc.setDrawColor(180, 180, 180)
-    doc.rect(120, 20, 24, 24)
-    doc.setFontSize(5)
-    doc.setFont('helvetica', 'normal')
-    doc.text('QR CODE', 126, 33)
-  }
-  doc.setFillColor(...labelColors.primary)
-  doc.roundedRect(8, 26, 30, 7, 2, 2, 'F')
-  doc.setTextColor(255, 255, 255)
-  doc.setFontSize(7)
+  doc.text(fit(settings.companyName.toUpperCase(), 19, textWidth), 9, 16, { charSpace: 0.4 })
+  doc.setFont('courier', 'bold')
+  doc.text(fit(shipment.trackingNumber, 16, textWidth), 9, 26)
   doc.setFont('helvetica', 'bold')
-  doc.text(shipment.shipmentType.toUpperCase(), 10, 31)
-  doc.setTextColor(0, 0, 0)
-  doc.setFontSize(9)
-  doc.setFont('helvetica', 'bold')
-  doc.text('FROM:', 8, 39)
+  doc.text(fit(`${(shipment.destinationCity || shipment.destination || '').toUpperCase()} · ${shipment.shipmentType.toUpperCase()}`.replace(/·/g, '/'), 14, textWidth), 9, 36)
+  doc.text(fit(`${shipment.pcs} PIECES`, 14, textWidth), 9, 45)
+
+  const labelQr = await qrPngDataUrl(trackingVerifyUrl(shipment.trackingNumber), 240)
+  if (labelQr) doc.addImage(labelQr, 'PNG', 107, 9, 36, 36)
   doc.setFont('helvetica', 'normal')
-  doc.text(shipment.origin, 8, 44)
-  doc.setFont('helvetica', 'bold')
-  doc.text('TO:', 8, 52)
-  doc.setFont('helvetica', 'normal')
-  doc.text(`${shipment.destinationCity}, ${shipment.destination || settings.defaultDestinationCountry}`, 8, 57)
-  doc.setDrawColor(200, 200, 200)
-  doc.line(8, 61, 144, 61)
-  const cols = [
-    { label: 'WEIGHT', value: `${shipment.weightKg} kg` },
-    { label: 'VOLUME', value: `${shipment.volumeCbm} cbm` },
-    { label: 'PIECES', value: `${shipment.pcs} pcs` },
-    { label: 'TYPE', value: shipment.cargoCategory },
+  doc.setFontSize(6.5)
+  doc.text('Scan to track', 125, 48, { align: 'center' })
+
+  doc.setLineWidth(0.4)
+  doc.line(9, 52, 143, 52)
+  const cols: Array<[string, string]> = [
+    ['FROM', shipment.origin || '—'],
+    ['WEIGHT', `${shipment.weightKg} kg`],
+    ['VOLUME', `${shipment.volumeCbm} cbm`],
+    ['TYPE', shipment.cargoCategory || '—'],
   ]
-  cols.forEach((col, i) => {
-    const x = 8 + i * 35
+  cols.forEach(([label, value], index) => {
+    const x = 9 + index * 34
+    doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
-    doc.setFont('helvetica', 'bold')
-    doc.setTextColor(100, 100, 100)
-    doc.text(col.label, x, 66)
-    doc.setFontSize(9)
-    doc.setFont('helvetica', 'bold')
-    doc.setTextColor(0, 0, 0)
-    doc.text(col.value, x, 72)
+    doc.text(label, x, 58)
+    doc.text(fit(value, 10, 32), x, 64)
   })
-  doc.line(8, 75, 144, 75)
-  doc.setFontSize(7)
+  doc.line(9, 68, 143, 68)
   doc.setFont('helvetica', 'bold')
-  doc.setTextColor(100, 100, 100)
-  doc.text('CONSIGNEE', 8, 80)
-  doc.setFontSize(8)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(0, 0, 0)
-  doc.text(customer?.company || 'N/A', 8, 85)
   doc.setFontSize(7)
-  doc.text(customer ? `${customer.name} | ${customer.phone}` : '', 8, 90)
+  doc.text('CONSIGNEE', 9, 74)
+  doc.text(fit(customer?.company || customer?.name || shipment.customerNameSnapshot || 'N/A', 13, 130), 9, 81)
+  doc.setFont('helvetica', 'normal')
+  doc.text(fit([customer?.name !== customer?.company ? customer?.name : '', customer?.phone || shipment.customerPhoneSnapshot].filter(Boolean).join(' | '), 10, 130), 9, 87)
   doc.setFontSize(6)
-  doc.setTextColor(140, 140, 140)
-  doc.text(`Printed: ${new Date().toLocaleDateString()}`, 144, 96, { align: 'right' })
+  doc.setTextColor(90, 90, 90)
+  doc.text(`Printed: ${new Date().toLocaleDateString()}`, 143, 93, { align: 'right' })
   doc.setTextColor(0, 0, 0)
 
   if (mode === 'view') return blobUrl(doc)
@@ -677,93 +842,46 @@ export async function printPaymentReceipt(
   extraCharges: CargoExtraCharge[] = [],
   mode: 'download' | 'view' = 'download'
 ): Promise<string> {
-  // A4, like invoices and GRNs (the original receipt was A5).
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const pageW = doc.internal.pageSize.getWidth()
   const invoiceCurrency = shipment.invoiceCurrency ?? shipment.currency
   const invoiceTotal = shipment.invoiceAmount ?? shipment.totalAmount
   const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
-  brandHeader(doc, settings, logo)
-  let y = 30
-  doc.setFontSize(14)
-  doc.setFont('helvetica', 'bold')
-  doc.setTextColor(...documentColors(settings).navy)
-  doc.text('PAYMENT RECEIPT', 14, y)
-  doc.setTextColor(0, 0, 0)
-  y += 8
-  const details = [
-    ['Receipt Number:', payment.receiptNumber],
-    ['Date:', payment.date],
-    ['Tracking #:', shipment.trackingNumber],
-    ['Customer:', customer?.company || 'N/A'],
-    ...(customer?.customerCode ? [['Customer No:', customer.customerCode]] : []),
-    ['Contact:', customer?.name || 'N/A'],
-  ]
-  details.forEach(([label, val]) => {
-    doc.setFontSize(9)
-    doc.setFont('helvetica', 'bold')
-    doc.text(label, 14, y)
-    doc.setFont('helvetica', 'normal')
-    doc.text(val, 65, y)
-    y += 6
-  })
-  y += 4
-  doc.setDrawColor(200, 200, 200)
-  doc.line(14, y, pageW - 14, y); y += 6
-  autoTable(doc, {
-    startY: y,
-    head: [['Description', 'Amount']],
-    body: [[`Payment — ${shipment.trackingNumber}`, formatAmount(payment.amount, payment.currency)]],
-    styles: { fontSize: 9 },
-    headStyles: { fillColor: documentColors(settings).navy },
-    margin: { left: 14, right: 14 },
-  })
-  y = (doc as any).lastAutoTable.finalY + 8
+  const voided = payment.status === 'VOIDED' || payment.status === 'REFUNDED'
+  let y = documentHeader(doc, settings, logo, 'PAYMENT RECEIPT', payment.receiptNumber, [shortDate(payment.date)])
+
   const totalPaid = allPayments
     .filter(p => p.shipmentId === shipment.id && (p.status === 'POSTED' || p.status === undefined))
     .reduce((sum, candidate) => sum + candidate.amount, 0)
   const financial = shipmentFinancialSummary(invoiceTotal, totalPaid, extraCharges)
-  const balance = financial.balance
-  const summary = [
-    ['Invoice Number:', shipment.invoiceNumber || shipment.trackingNumber],
-    ['Base Invoice:', formatAmount(invoiceTotal, invoiceCurrency)],
-    ['Billable Extra Charges:', formatAmount(financial.billableExtraCharges, invoiceCurrency)],
-    ['Total Due:', formatAmount(financial.totalDue, invoiceCurrency)],
-    ['Total Paid:', formatAmount(totalPaid, invoiceCurrency)],
-    ['Remaining Balance:', formatAmount(Math.max(0, balance), invoiceCurrency)],
-    ['Payment Method:', payment.method],
-    ['Processed By:', payment.createdBy],
-    ['Status:', financial.paymentStatus],
-  ]
-  summary.forEach(([label, val]) => {
-    doc.setFontSize(9)
-    doc.setFont('helvetica', 'bold')
-    doc.text(label, 14, y)
-    doc.setFont('helvetica', 'normal')
-    if (label === 'Remaining Balance:' && balance > 0) doc.setTextColor(220, 38, 38)
-    doc.text(val, 90, y)
-    doc.setTextColor(0, 0, 0)
-    y += 6
-  })
-  y += 4
-  const receiptFooter = [settings.receiptFooter, settings.termsAndConditions].filter(Boolean).join('\n')
-  if (receiptFooter) {
-    doc.setFontSize(7)
-    doc.setTextColor(120, 120, 120)
-    const wrapped = doc.splitTextToSize(receiptFooter, pageW - 28).slice(0, 8)
-    doc.text(wrapped, 14, y)
-    y += wrapped.length * 3 + 2
-    doc.setTextColor(0, 0, 0)
-  }
-  signatureBlock(doc, Math.min(y + 14, doc.internal.pageSize.getHeight() - 45), ['Received By (Cashier)', 'Customer Signature'])
+  const balance = Math.max(0, financial.balance)
 
-  // ── Verification QR (the ONE scannable code on this document — no
-  //    barcode; bottom-center, encodes this receipt's tracking-verify URL) ──
-  await drawBottomCenterVerificationQr(
-    doc,
+  const box = await verifyBox(doc,
     trackingVerifyUrl(shipment.trackingNumber, undefined, { receipt: payment.receiptNumber }),
-    payment.receiptNumber,
-  )
+    y - 3,
+    voided ? (payment.status === 'REFUNDED' ? 'Refunded' : 'Void') : 'Issued',
+    voided ? BAD : GOOD)
+  const rows: Array<[string, string, ('total' | 'alert')?]> = [
+    ['Received from', [customer?.company || shipment.customerNameSnapshot || customer?.name || 'Customer', customer?.customerCode ? `(${customer.customerCode})` : ''].filter(Boolean).join(' ')],
+    ...(customer?.name && customer.company && customer.name !== customer.company ? [['Contact', customer.name] as [string, string]] : []),
+    ['Shipment', `${shipment.trackingNumber} / ${routeText(shipment, settings)}`],
+    ['Invoice', shipment.invoiceNumber || shipment.trackingNumber],
+    ['For', 'Freight and charges'],
+    ['Method', [payment.method, payment.note].filter(Boolean).join(' / ')],
+    ['AMOUNT', formatAmount(payment.amount, payment.currency), 'total'],
+    ...(payment.currency !== invoiceCurrency && payment.exchangeRate ? [['Exchange rate', `1 USD = ${payment.exchangeRate} ${payment.currency}`] as [string, string]] : []),
+    ['Invoice total', formatAmount(financial.totalDue, invoiceCurrency)],
+    ['Total paid to date', formatAmount(totalPaid, invoiceCurrency)],
+    ['Balance after payment', formatAmount(balance, invoiceCurrency), balance > 0.005 ? 'alert' : undefined],
+    ['Payment status', financial.paymentStatus],
+  ]
+  y = Math.max(keyValueTable(doc, y, box.x - MARGIN - 6, rows), box.bottom + 4)
+  if (voided) stamp(doc, payment.status === 'REFUNDED' ? 'REFUNDED' : 'VOID', BAD, pageW - MARGIN, y + 6)
+  else stamp(doc, 'RECEIVED', GOOD, pageW - MARGIN, y + 6)
+  y += 8
+  y = signatureLines(doc, y, [`Received by: ${payment.createdBy || ''}`, 'Customer signature'])
+  footerNotes(doc, y, [settings.receiptFooter, settings.termsAndConditions, `Track: ${trackingVerifyUrl(shipment.trackingNumber)}`])
+  pageFooters(doc, settings)
 
   if (mode === 'view') return blobUrl(doc)
   doc.save(`receipt-${payment.receiptNumber}.pdf`)
@@ -782,138 +900,91 @@ export async function buildPackingListPDF(
 ): Promise<jsPDF> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
-  brandHeader(doc, settings, logo)
-  let y = 28
-  doc.setFontSize(14)
-  doc.setFont('helvetica', 'bold')
-  doc.text('PACKING LIST', 14, y); y += 7
-  const meta = [
-    ['Packing List #:', pl.listId],
-    ['Status:', pl.status],
-    ['Origin:', pl.origin],
-    ['Destination:', pl.destination],
-    ['Type:', pl.shipmentType],
-    ['Created:', pl.createdAt],
-    ...(pl.closedAt ? [['Closed:', pl.closedAt]] : []),
-    ...(pl.closedBy ? [['Closed By:', pl.closedBy]] : []),
-    ...(pl.dispatchedAt ? [['Dispatched:', pl.dispatchedAt]] : []),
-  ]
-  meta.forEach(([label, val]) => {
-    doc.setFontSize(9)
-    doc.setFont('helvetica', 'bold')
-    doc.text(label, 14, y)
-    doc.setFont('helvetica', 'normal')
-    doc.text(val, 60, y)
-    y += 6
-  })
-  y += 4
+  const colors = documentColors(settings)
+  let y = documentHeader(doc, settings, logo, 'PACKING LIST', pl.listId, [shortDate(pl.createdAt)])
+
   const contexts = allocationContexts(pl.id, boxes, allocations, shipments, customers)
   const listBoxes = boxes.filter(box => box.packingListId === pl.id).sort((a, b) => a.boxNumber - b.boxNumber)
-  const pageHeight = doc.internal.pageSize.getHeight()
-  const addPageIfNeeded = (needed: number) => {
-    if (y + needed <= pageHeight - 18) return
-    doc.addPage(); brandHeader(doc, settings, logo); y = 28
-  }
+  const usedBoxes = listBoxes.filter(box => contexts.some(context => context.box.id === box.id))
+  const trackingNumbers = [...new Set((contexts.length ? contexts.map(context => context.shipment) : shipments).map(shipment => shipment.trackingNumber))]
+
+  const box = await verifyBox(doc, `${settings.companyName} PACKING LIST ${pl.listId}`, y - 3,
+    pl.status === 'Draft' ? 'Draft' : pl.status === 'Dispatched' ? 'Dispatched' : 'Closed',
+    pl.status === 'Draft' ? WARN : GOOD)
+  const width = box.x - MARGIN - 5
+  y = factRow(doc, MARGIN, y - 3, width, [['Packing List No.', pl.listId], ['Date', shortDate(pl.createdAt)], ['Status', pl.status.toUpperCase()]])
+  y = factRow(doc, MARGIN, y, width, [['Route', `${pl.origin || '—'} > ${pl.destination || '—'}`], ['Type', pl.shipmentType || '—'], ['Total Boxes', String(contexts.length ? usedBoxes.length : listBoxes.length)]])
+  y = factRow(doc, MARGIN, y, width, [
+    ['Prepared / Closed By', [pl.closedBy, pl.closedAt && shortDate(pl.closedAt)].filter(Boolean).join(' / ') || '—'],
+    ['Dispatched', pl.dispatchedAt ? shortDate(pl.dispatchedAt) : '—'],
+  ])
+  y = Math.max(y, box.bottom) + 4
+  doc.setFontSize(8.8)
+  doc.setFont('helvetica', 'bold')
+  doc.text('Shipments:', MARGIN, y)
+  doc.setFont('courier', 'normal')
+  const shipmentText = doc.splitTextToSize(trackingNumbers.join(', ') || '—', doc.internal.pageSize.getWidth() - MARGIN * 2 - 20)
+  doc.text(shipmentText, MARGIN + 19, y)
+  y += shipmentText.length * 4 + 3
+  if (pl.status === 'Draft') y = note(doc, y, 'DRAFT — this list can still change until it is closed.', 8)
+
   const totalsByUnit = new Map<string, number>()
-
+  const unitsText = (totals: Map<string, number>) => [...totals].map(([unit, quantity]) => `${formatPackingQuantity(quantity)} ${unit}`).join(' | ')
   if (contexts.length > 0) {
-    listBoxes.forEach(box => {
-      const boxContexts = contexts.filter(context => context.box.id === box.id)
-      if (!boxContexts.length) return
-      addPageIfNeeded(24)
-      doc.setFillColor(...documentColors(settings).navy)
-      doc.rect(14, y - 4, 182, 8, 'F')
-      doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
-      doc.text(`BOX ${String(box.boxNumber).padStart(3, '0')}`, 17, y + 1)
-      doc.setTextColor(0, 0, 0); y += 8
-
-      const customerGroups = new Map<string, typeof boxContexts>()
-      boxContexts.forEach(context => {
-        const key = context.customer?.id || context.shipment.customerId
-        customerGroups.set(key, [...(customerGroups.get(key) || []), context])
-      })
-      customerGroups.forEach(group => {
-        addPageIfNeeded(22)
-        const customerName = group[0].customer?.company || group[0].customer?.name || group[0].shipment.customerNameSnapshot || 'Customer'
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(customerName.toUpperCase(), 16, y); y += 3
-        const rows = group.map(context => {
-          totalsByUnit.set(context.item.unit, (totalsByUnit.get(context.item.unit) || 0) + context.allocation.quantity)
-          return [context.item.itemCode || '', context.item.description, context.shipment.trackingNumber, `${formatPackingQuantity(context.allocation.quantity)} ${context.item.unit}`]
-        })
-        autoTable(doc, {
-          startY: y,
-          head: [['Item Code', 'Item', 'Tracking', 'Quantity']],
-          body: rows,
-          styles: { fontSize: 8, cellPadding: 1.8 },
-          headStyles: { fillColor: [235, 238, 242], textColor: [35, 45, 58], fontStyle: 'bold' },
-          columnStyles: { 0: { cellWidth: 35 }, 2: { cellWidth: 42 }, 3: { cellWidth: 30, halign: 'right' } },
-          margin: { left: 16, right: 14 },
-        })
-        y = (doc as any).lastAutoTable.finalY + 2
-        const customerTotals = new Map<string, number>()
-        group.forEach(context => customerTotals.set(context.item.unit, (customerTotals.get(context.item.unit) || 0) + context.allocation.quantity))
-        doc.setFontSize(8); doc.setFont('helvetica', 'bold')
-        doc.text(`Customer Total: ${[...customerTotals].map(([unit, quantity]) => `${formatPackingQuantity(quantity)} ${unit}`).join(' | ')}`, 196, y, { align: 'right' })
-        y += 6
-      })
+    for (const listBox of usedBoxes) {
+      const boxContexts = contexts.filter(context => context.box.id === listBox.id)
       const boxTotals = new Map<string, number>()
-      boxContexts.forEach(context => boxTotals.set(context.item.unit, (boxTotals.get(context.item.unit) || 0) + context.allocation.quantity))
-      doc.setDrawColor(120, 120, 120); doc.line(120, y - 2, 196, y - 2)
-      doc.setFontSize(9); doc.setFont('helvetica', 'bold')
-      doc.text(`BOX TOTAL: ${[...boxTotals].map(([unit, quantity]) => `${formatPackingQuantity(quantity)} ${unit}`).join(' | ')}`, 196, y + 2, { align: 'right' })
-      y += 9
-    })
-
-    addPageIfNeeded(28)
-    const totalCustomers = new Set(contexts.map(context => context.customer?.id || context.shipment.customerId)).size
-    const totalItemTypes = new Set(contexts.map(context => context.item.id)).size
-    autoTable(doc, {
-      startY: y,
-      head: [['PACKING LIST SUMMARY', 'TOTAL']],
-      body: [
-        ['Total Boxes', String(listBoxes.filter(box => contexts.some(context => context.box.id === box.id)).length)],
-        ['Total Customers', String(totalCustomers)],
-        ['Total Item Types', String(totalItemTypes)],
-        ['Total Quantities', [...totalsByUnit].map(([unit, quantity]) => `${formatPackingQuantity(quantity)} ${unit}`).join(' | ')],
-      ],
-      styles: { fontSize: 9 }, headStyles: { fillColor: documentColors(settings).navy },
-      columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } }, margin: { left: 14, right: 14 },
-    })
-    y = (doc as any).lastAutoTable.finalY + 12
+      y = sectionTitle(doc, settings, y + 2, `Box ${String(listBox.boxNumber).padStart(3, '0')}`)
+      y = documentTable(doc, y,
+        ['ITEM NO. (SHIPMENT NO.)', 'ITEM DESCRIPTION', 'CUSTOMER', 'QTY'],
+        boxContexts.map(context => {
+          totalsByUnit.set(context.item.unit, (totalsByUnit.get(context.item.unit) || 0) + context.allocation.quantity)
+          boxTotals.set(context.item.unit, (boxTotals.get(context.item.unit) || 0) + context.allocation.quantity)
+          const customerName = context.customer?.company || context.customer?.name || context.shipment.customerNameSnapshot || 'Customer'
+          return [
+            [context.item.itemCode, context.shipment.trackingNumber].filter(Boolean).join('\n'),
+            context.item.description,
+            customerName,
+            `${formatPackingQuantity(context.allocation.quantity)} ${context.item.unit}`,
+          ]
+        }),
+        { rightAligned: [3], widths: { 0: 48, 2: 42, 3: 28 }, fontSize: 8.5 })
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(9)
+      doc.text(`Total Qty in Box: ${unitsText(boxTotals)}`, MARGIN, y)
+      y += 6
+    }
   } else {
     const totals = shipments.reduce((acc, shipment) => ({ kg: acc.kg + shipment.weightKg, cbm: acc.cbm + shipment.volumeCbm, pcs: acc.pcs + shipment.pcs }), { kg: 0, cbm: 0, pcs: 0 })
-    const rows = shipments.map(shipment => [shipment.trackingNumber, shipment.description.slice(0, 40), shipment.destinationCity, `${shipment.weightKg} kg`, `${shipment.volumeCbm} cbm`, `${shipment.pcs} pcs`, shipment.status])
-    rows.push(['', 'TOTALS', '', `${totals.kg} kg`, `${totals.cbm.toFixed(2)} cbm`, `${totals.pcs} pcs`, ''])
-    autoTable(doc, { startY: y, head: [['Tracking #', 'Description', 'Destination', 'Weight', 'Volume', 'Pieces', 'Status']], body: rows, styles: { fontSize: 8 }, headStyles: { fillColor: documentColors(settings).navy }, margin: { left: 14, right: 14 }, didParseCell: data => { if (data.row.index === rows.length - 1) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.fillColor = [240, 240, 240] } } })
-    y = (doc as any).lastAutoTable.finalY + 12
+    const rows: Cell[][] = shipments.map(shipment => [shipment.trackingNumber, shipment.description, shipment.destinationCity, `${shipment.weightKg} kg`, `${shipment.volumeCbm} cbm`, `${shipment.pcs} pcs`])
+    rows.push(['', 'TOTALS', '', `${totals.kg} kg`, `${totals.cbm.toFixed(2)} cbm`, `${totals.pcs} pcs`])
+    y = sectionTitle(doc, settings, y + 2, 'Shipments')
+    y = documentTable(doc, y, ['SHIPMENT NO.', 'DESCRIPTION', 'DESTINATION', 'WEIGHT', 'VOLUME', 'PIECES'], rows,
+      { rightAligned: [3, 4, 5], totalRows: [rows.length - 1], fontSize: 8.3 })
   }
 
-  if (settings.packingListFooter) {
-    addPageIfNeeded(12)
-    doc.setFontSize(7)
-    doc.setTextColor(110, 110, 110)
-    const wrapped = doc.splitTextToSize(settings.packingListFooter, 182).slice(0, 4)
-    doc.text(wrapped, 14, y)
-    y += wrapped.length * 3 + 8
-    doc.setTextColor(0, 0, 0)
-  }
-  addPageIfNeeded(15)
-  const finalY = y
-  doc.setFontSize(9)
-  doc.line(14, finalY, 80, finalY)
-  doc.text('Prepared By', 14, finalY + 5)
-  doc.line(100, finalY, 166, finalY)
-  doc.text('Authorized By', 100, finalY + 5)
+  // ── Summary: brand rule above bold totals ──
+  y = ensureSpace(doc, y + 2, 26)
+  doc.setDrawColor(...colors.primary)
+  doc.setLineWidth(0.7)
+  doc.line(MARGIN, y, doc.internal.pageSize.getWidth() - MARGIN, y)
+  doc.setLineWidth(0.2)
+  y += 6
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(9.5)
+  const summary = contexts.length
+    ? [
+      `Total Boxes: ${usedBoxes.length}`,
+      `Total Customers: ${new Set(contexts.map(context => context.customer?.id || context.shipment.customerId)).size}`,
+      `Total Item Types: ${new Set(contexts.map(context => context.item.id)).size}`,
+      `Total Packed Quantity: ${unitsText(totalsByUnit)}`,
+    ]
+    : [`Total Shipments: ${shipments.length}`]
+  summary.forEach(line => { doc.text(line, MARGIN, y); y += 5 })
 
-  // ── Verification QR (the ONE scannable code on this document — no
-  //    barcode; bottom-center, drawn last and un-targeted at any specific
-  //    page so it lands on whichever page addPageIfNeeded() left active —
-  //    i.e. only the FINAL page of a multi-page packing list, never every
-  //    page). A Packing List has no single shipment/public tracking page of
-  //    its own, so this encodes its own list ID as plain identifying text
-  //    rather than a resolvable URL — any QR scanner still displays it. ──
-  await drawBottomCenterVerificationQr(doc, `${settings.companyName} PACKING LIST ${pl.listId}`, pl.listId)
-
+  if (settings.packingListFooter) y = footerNotes(doc, y, [settings.packingListFooter])
+  signatureLines(doc, y, ['Prepared by', 'Authorised by'])
+  pageFooters(doc, settings)
   return doc
 }
 
@@ -932,7 +1003,7 @@ export async function printPackingList(
   return ''
 }
 
-// ─── Shipment Receipt ──────────────────────────────────────────────────────────
+// ─── Goods Received Note (shipment receipt) ───────────────────────────────────
 
 export async function printShipmentReceipt(
   shipment: Shipment,
@@ -947,89 +1018,80 @@ export async function printShipmentReceipt(
   const baseInvoiceTotal = shipment.invoiceAmount ?? shipment.totalAmount
   const financial = shipmentFinancialSummary(baseInvoiceTotal, shipment.amountPaid, extraCharges)
   const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
-  brandHeader(doc, settings, logo)
-  let y = 28
-  doc.setFontSize(14)
-  doc.setFont('helvetica', 'bold')
-  doc.text('SHIPMENT RECEIPT', 14, y); y += 8
-  const meta: [string, string][] = [
-    ['Tracking Number:', shipment.trackingNumber],
-    ['Status:', shipment.status],
-    ['Date:', shipment.createdAt],
-    ['Shipment Type:', shipment.shipmentType],
-    ['Service Type:', shipment.serviceType],
-    ['Customer:', customer?.company || 'N/A'],
-    ['Contact:', customer ? `${customer.name} | ${customer.phone}` : 'N/A'],
-    ['Origin:', shipment.origin],
-    ['Destination:', `${shipment.destinationCity}, Tanzania`],
-    ['Description:', shipment.description],
-  ]
-  meta.forEach(([label, val]) => {
-    doc.setFontSize(9)
-    doc.setFont('helvetica', 'bold')
-    doc.text(label, 14, y)
-    doc.setFont('helvetica', 'normal')
-    doc.text(val, 70, y, { maxWidth: 110 })
-    y += 6
-  })
-  y += 4
-  autoTable(doc, {
-    startY: y,
-    head: [['Weight (KG)', 'Volume (CBM)', 'Pieces', 'Category']],
-    body: [[shipment.weightKg, shipment.volumeCbm, shipment.pcs, shipment.cargoCategory]],
-    styles: { fontSize: 9 },
-    headStyles: { fillColor: documentColors(settings).navy },
-    margin: { left: 14, right: 14 },
-  })
-  y = (doc as any).lastAutoTable.finalY + 6
-  autoTable(doc, {
-    startY: y,
-    head: [['Charge', 'Amount']],
-    body: [
-      ...shipment.items
-        .filter(item => item.chargeBasis === 'PER_ITEM')
-        .map(item => [`${item.description}: ${item.quantity} × ${formatAmount(item.unitPrice ?? item.unitPriceUsd ?? 0, item.priceCurrency ?? 'USD')} per piece`, formatAmount(Number(itemLineInCurrency(item, item.priceCurrency ?? 'USD', 1)), item.priceCurrency ?? 'USD')]),
-      ['Base Amount USD', formatAmount(shipment.baseAmountUsd ?? shipment.baseRate, 'USD')],
-      ['Invoice Currency', invoiceCurrency],
-      ['Base Invoice', formatAmount(financial.baseShipmentCharges, invoiceCurrency)],
-      ...extraCharges
-        .filter(charge => charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer')
-        .map(charge => [charge.chargeType === 'other' ? charge.customLabel || 'Other' : CARGO_EXTRA_CHARGE_LABELS[charge.chargeType], formatAmount(charge.amount, charge.currency)]),
-      ['TOTAL AMOUNT', formatAmount(financial.totalDue, invoiceCurrency)],
-      ['Amount Paid', formatAmount(shipment.amountPaid, invoiceCurrency)],
-      ['Balance Due', formatAmount(Math.max(0, financial.balance), invoiceCurrency)],
+  let y = documentHeader(doc, settings, logo, 'GOODS RECEIVED NOTE', shipment.trackingNumber, [shortDate(shipment.createdAt), shipment.origin])
+
+  y = await partiesWithVerification(doc, y,
+    [
+      { heading: 'Customer', lines: customerLines(shipment, customer) },
+      { heading: 'Deliver to', lines: [shipment.destinationCity || '—', shipment.destination || settings.defaultDestinationCountry, shipment.serviceType] },
     ],
-    styles: { fontSize: 9 },
-    headStyles: { fillColor: documentColors(settings).navy },
-    margin: { left: 14, right: 14 },
-    didParseCell: (data) => { if (data.column.index === 0 && ['TOTAL AMOUNT', 'Balance Due'].includes(String(data.cell.text[0]))) data.cell.styles.fontStyle = 'bold' },
-  })
-  y = (doc as any).lastAutoTable.finalY + 6
+    [['Shipment', shipment.trackingNumber], ['Mode', shipment.shipmentType.toUpperCase()], ['Route', routeText(shipment, settings)], ['Status', shipmentStatusLabel(shipment.status)]],
+    trackingVerifyUrl(shipment.trackingNumber),
+    'Issued',
+  )
+
+  doc.setFontSize(9)
+  doc.setFont('helvetica', 'bold')
+  doc.text('Cargo:', MARGIN, y)
+  doc.setFont('helvetica', 'normal')
+  doc.text(doc.splitTextToSize(`${shipment.description}${shipment.cargoCategory ? ` / ${shipment.cargoCategory}` : ''}`, 160), MARGIN + 12, y)
+  y += 5
+  doc.setFont('helvetica', 'bold')
+  doc.text('Shipment Date:', MARGIN, y)
+  doc.setFont('helvetica', 'normal')
+  doc.text(shortDate(shipment.createdAt), MARGIN + 25, y)
+  y += 7
+
+  y = sectionTitle(doc, settings, y, 'Cargo items')
+  y = documentTable(doc, y, ['ITEM NO.', 'ITEM DESCRIPTION', 'QTY'],
+    shipment.items.length
+      ? shipment.items.map(item => [String(item.itemNumber), item.description, `${item.quantity} ${item.unit}`])
+      : [['1', shipment.description, `${shipment.pcs} PCS`]],
+    { rightAligned: [2], widths: { 0: 24, 2: 34 } })
+
+  y = sectionTitle(doc, settings, y, 'Received packages & measurements')
+  y = documentTable(doc, y, ['PIECES', 'WEIGHT (KG)', 'VOLUME (CBM)', 'CATEGORY'],
+    [[String(shipment.pcs), String(shipment.weightKg), String(shipment.volumeCbm), shipment.cargoCategory || '—']],
+    { rightAligned: [0, 1, 2] })
+  y = note(doc, y, 'This note acknowledges receipt of the goods described above. Measurements, where recorded, are the basis of the invoice.', 8)
+  y += 2
+
+  const chargeRows: Cell[][] = [
+    ...shipment.items
+      .filter(item => item.chargeBasis === 'PER_ITEM')
+      .map(item => [`${item.description}: ${item.quantity} × ${formatAmount(item.unitPrice ?? item.unitPriceUsd ?? 0, item.priceCurrency ?? 'USD')} per piece`, formatAmount(Number(itemLineInCurrency(item, item.priceCurrency ?? 'USD', 1)), item.priceCurrency ?? 'USD')] as Cell[]),
+    ['Base amount (USD)', formatAmount(shipment.baseAmountUsd ?? shipment.baseRate, 'USD')],
+    ['Base invoice', formatAmount(financial.baseShipmentCharges, invoiceCurrency)],
+    ...extraCharges
+      .filter(charge => charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer')
+      .map(charge => [charge.chargeType === 'other' ? charge.customLabel || 'Other' : CARGO_EXTRA_CHARGE_LABELS[charge.chargeType], formatAmount(charge.amount, charge.currency)] as Cell[]),
+  ]
+  const totalIndex = chargeRows.length
+  chargeRows.push(
+    ['TOTAL', formatAmount(financial.totalDue, invoiceCurrency)],
+    ['Paid', formatAmount(shipment.amountPaid, invoiceCurrency)],
+    ['BALANCE DUE', formatAmount(Math.max(0, financial.balance), invoiceCurrency)],
+  )
+  y = sectionTitle(doc, settings, y, 'Charges')
+  y = documentTable(doc, y, ['DESCRIPTION', `AMOUNT (${invoiceCurrency})`], chargeRows,
+    { rightAligned: [1], widths: { 1: 44 }, totalRows: [totalIndex, totalIndex + 2] })
+
   const postedPayments = payments.filter(payment => payment.status === 'POSTED' || payment.status === undefined)
   if (postedPayments.length > 0) {
-    autoTable(doc, {
-      startY: y,
-      head: [['Receipt #', 'Date', 'Method', 'Amount', 'Note']],
-      body: postedPayments.map(p => [p.receiptNumber, p.date, p.method, formatAmount(p.amount, p.currency), p.note || '']),
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [30, 64, 112] },
-      margin: { left: 14, right: 14 },
-    })
-    y = (doc as any).lastAutoTable.finalY + 8
+    y = sectionTitle(doc, settings, y, 'Payments received')
+    y = documentTable(doc, y, ['RECEIPT NO.', 'DATE', 'METHOD', 'AMOUNT', 'NOTE'],
+      postedPayments.map(p => [p.receiptNumber, shortDate(p.date), p.method, formatAmount(p.amount, p.currency), p.note || '']),
+      { rightAligned: [3], fontSize: 8.3 })
   }
-  doc.setFontSize(7)
-  doc.setTextColor(120, 120, 120)
-  doc.text(settings.termsAndConditions, 14, y, { maxWidth: 170 })
 
-  // ── Verification QR (the ONE scannable code on this document — no
-  //    barcode; bottom-center, encodes this shipment's tracking-verify URL) ──
-  await drawBottomCenterVerificationQr(doc, trackingVerifyUrl(shipment.trackingNumber), shipment.trackingNumber)
+  y = signatureLines(doc, y, ['Measured / received by', 'Delivered by (customer)'])
+  footerNotes(doc, y, [settings.termsAndConditions, `Track: ${trackingVerifyUrl(shipment.trackingNumber)}`])
+  pageFooters(doc, settings)
 
   if (mode === 'view') return blobUrl(doc)
   doc.save(`shipment-${shipment.trackingNumber}.pdf`)
   return ''
 }
-
 
 // ─── Customer Statement ───────────────────────────────────────────────────────
 
@@ -1056,87 +1118,49 @@ export async function generateCustomerStatementPDF(
   mode: 'download' | 'view' = 'download',
 ): Promise<string> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
-  const pageW = doc.internal.pageSize.getWidth()
-  const colors = documentColors(settings)
   const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
-  brandHeader(doc, settings, logo)
-  let y = 32
-  doc.setFontSize(14)
-  doc.setFont('helvetica', 'bold')
-  doc.setTextColor(...colors.navy)
-  doc.text('CUSTOMER STATEMENT', 14, y)
-  doc.setTextColor(0, 0, 0)
-  doc.setFontSize(9)
-  doc.setFont('helvetica', 'normal')
-  doc.text(`Date: ${today}`, pageW - 14, y, { align: 'right' })
-  y += 8
-  const details: Array<[string, string]> = [
-    ['Customer:', customer.company || customer.name],
-    ...(customer.customerCode ? [['Customer No:', customer.customerCode] as [string, string]] : []),
-    ...(customer.company && customer.name && customer.company !== customer.name ? [['Contact:', customer.name] as [string, string]] : []),
-    ...(customer.phone ? [['Phone:', customer.phone] as [string, string]] : []),
-    ...(customer.city ? [['City:', customer.city] as [string, string]] : []),
-  ]
-  details.forEach(([label, value]) => {
-    doc.setFont('helvetica', 'bold'); doc.text(label, 14, y)
-    doc.setFont('helvetica', 'normal'); doc.text(value, 45, y)
-    y += 5.5
-  })
+  let y = documentHeader(doc, settings, logo, 'STATEMENT', customer.customerCode || customer.name, [shortDate(today)])
+  y = partyColumns(doc, MARGIN, y, doc.internal.pageSize.getWidth() - MARGIN * 2, [
+    { heading: 'Customer', lines: [customer.company || customer.name, customer.company && customer.name !== customer.company ? customer.name : '', customer.phone, customer.email, [customer.address, customer.city].map(part => part?.trim()).filter(Boolean).join(', ')] },
+    { heading: 'Statement', lines: [`Date: ${shortDate(today)}`, customer.customerCode ? `Customer No: ${customer.customerCode}` : ''] },
+  ]) + 2
 
   const live = rows.filter(row => !row.voided)
   const sorted = [...live].sort((a, b) => a.shipment.createdAt.localeCompare(b.shipment.createdAt))
-  autoTable(doc, {
-    startY: y + 3,
-    head: [['Date', 'Tracking #', 'Invoice #', 'Status', 'Invoiced', 'Paid', 'Balance', 'Days']],
-    body: sorted.map(row => [
-      row.shipment.createdAt.slice(0, 10),
+  y = sectionTitle(doc, settings, y, 'Shipments')
+  y = documentTable(doc, y,
+    ['DATE', 'SHIPMENT NO.', 'INVOICE NO.', 'STATUS', 'INVOICED', 'PAID', 'BALANCE', 'DAYS'],
+    sorted.map(row => [
+      shortDate(row.shipment.createdAt),
       row.shipment.trackingNumber,
       row.shipment.invoiceNumber || '—',
-      row.shipment.status.replace(/_/g, ' '),
+      shipmentStatusLabel(row.shipment.status),
       formatAmount(row.totalDue, row.currency),
       formatAmount(row.paid, row.currency),
       formatAmount(Math.max(0, row.balance), row.currency),
       row.balance > 0.005 ? String(Math.max(0, daysBetween(row.shipment.createdAt, today))) : '',
     ]),
-    styles: { fontSize: 7.5, cellPadding: 1.6 },
-    headStyles: { fillColor: colors.navy },
-    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' } },
-    margin: { left: 14, right: 14 },
-  })
-  y = (doc as any).lastAutoTable.finalY + 6
+    { rightAligned: [4, 5, 6, 7], fontSize: 7.6 })
 
   const currencies = [...new Set(live.map(row => row.currency))]
-  const totals = currencies.map(currency => {
-    const own = live.filter(row => row.currency === currency)
-    const sum = (pick: (row: StatementShipmentRow) => number) => own.reduce((total, row) => total + pick(row), 0)
-    return [currency, formatAmount(sum(row => row.totalDue), currency), formatAmount(sum(row => row.paid), currency), formatAmount(sum(row => Math.max(0, row.balance)), currency)]
-  })
-  if (totals.length) {
-    autoTable(doc, {
-      startY: y,
-      head: [['Currency', 'Total invoiced', 'Total paid', 'Amount owed']],
-      body: totals,
-      styles: { fontSize: 8.5, fontStyle: 'bold' },
-      headStyles: { fillColor: colors.primary },
-      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
-      margin: { left: 14, right: 14 },
+  if (currencies.length) {
+    const totals: Cell[][] = currencies.map(currency => {
+      const own = live.filter(row => row.currency === currency)
+      const sum = (pick: (row: StatementShipmentRow) => number) => own.reduce((total, row) => total + pick(row), 0)
+      return [currency, formatAmount(sum(row => row.totalDue), currency), formatAmount(sum(row => row.paid), currency), formatAmount(sum(row => Math.max(0, row.balance)), currency)]
     })
-    y = (doc as any).lastAutoTable.finalY + 6
+    y = sectionTitle(doc, settings, y, 'Totals')
+    y = documentTable(doc, y, ['CURRENCY', 'TOTAL INVOICED', 'TOTAL PAID', 'AMOUNT OWED'], totals,
+      { rightAligned: [1, 2, 3], totalRows: totals.map((_, index) => index) })
   }
 
   const aging = agingByCurrency(live.map(row => ({ balance: row.balance, currency: row.currency, since: row.shipment.createdAt })), today)
   const agingRows = (Object.entries(aging) as Array<[Currency, Record<AgingBucket, number>]>)
     .map(([currency, line]) => [currency, ...AGING_BUCKETS.map(bucket => line[bucket] ? formatAmount(line[bucket], currency) : '—')])
   if (agingRows.length) {
-    autoTable(doc, {
-      startY: y,
-      head: [['Unpaid for', ...AGING_BUCKETS.map(bucket => `${bucket} days`)]],
-      body: agingRows,
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [120, 120, 120] },
-      margin: { left: 14, right: 14 },
-    })
-    y = (doc as any).lastAutoTable.finalY + 6
+    y = sectionTitle(doc, settings, y, 'Unpaid for')
+    y = documentTable(doc, y, ['CURRENCY', ...AGING_BUCKETS.map(bucket => `${bucket} DAYS`)], agingRows,
+      { rightAligned: AGING_BUCKETS.map((_, index) => index + 1), fontSize: 8 })
   }
 
   const posted = payments
@@ -1144,29 +1168,18 @@ export async function generateCustomerStatementPDF(
     .sort((a, b) => a.date.localeCompare(b.date))
   if (posted.length) {
     const tracking = new Map(rows.map(row => [row.shipment.id, row.shipment.trackingNumber]))
-    autoTable(doc, {
-      startY: y,
-      head: [['Payment date', 'Receipt #', 'Tracking #', 'Method', 'Amount']],
-      body: posted.map(payment => [
-        payment.date, payment.receiptNumber,
+    y = sectionTitle(doc, settings, y, 'Payments received')
+    y = documentTable(doc, y, ['DATE', 'RECEIPT NO.', 'SHIPMENT NO.', 'METHOD', 'AMOUNT'],
+      posted.map(payment => [
+        shortDate(payment.date), payment.receiptNumber,
         tracking.get(payment.shipmentId ?? '') || payment.shipmentTrackingSnapshot || '—',
         payment.method, formatAmount(payment.amount, payment.currency),
       ]),
-      styles: { fontSize: 7.5, cellPadding: 1.6 },
-      headStyles: { fillColor: colors.navy },
-      columnStyles: { 4: { halign: 'right' } },
-      margin: { left: 14, right: 14 },
-    })
-    y = (doc as any).lastAutoTable.finalY + 6
+      { rightAligned: [4], fontSize: 7.8 })
   }
 
-  const bank = [settings.bankName, settings.bankAccountName, settings.bankAccount, settings.bankSwift && `SWIFT ${settings.bankSwift}`].filter(Boolean).join(' · ')
-  if (bank) {
-    if (y > doc.internal.pageSize.getHeight() - 20) { doc.addPage(); y = 20 }
-    doc.setFontSize(8)
-    doc.setFont('helvetica', 'bold'); doc.text('Payment details:', 14, y)
-    doc.setFont('helvetica', 'normal'); doc.text(doc.splitTextToSize(bank, pageW - 50), 42, y)
-  }
+  paymentInformation(doc, settings, y)
+  pageFooters(doc, settings)
 
   if (mode === 'view') return blobUrl(doc)
   doc.save(`statement-${customer.customerCode || customer.id}-${today}.pdf`)

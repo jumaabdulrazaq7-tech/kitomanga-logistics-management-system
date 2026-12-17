@@ -340,6 +340,12 @@ try {
     await page.getByText(/KML-PL-\d{8}-0001/).first().waitFor({ timeout: 8000 })
   })
 
+  await step('packing list PDF downloads', async () => {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Print', exact: true }).first().click()])
+    await download.saveAs(path.join(outDir, 'packing-list.pdf'))
+    if (fs.statSync(path.join(outDir, 'packing-list.pdf')).size < 2000) throw new Error('packing list PDF is unexpectedly small')
+  })
+
   await step('company settings save to the real schema (all tabs)', async () => {
     await nav('Company Settings')
     await page.getByRole('button', { name: 'Branding' }).click()
