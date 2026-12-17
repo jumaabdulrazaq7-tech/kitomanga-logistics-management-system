@@ -84,6 +84,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   const [bulkBusy, setBulkBusy] = useState<string | null>(null)
   const [bulkShare, setBulkShare] = useState<ShareableDocument[] | null>(null)
   const [shareOne, setShareOne] = useState<ShareableDocument | null>(null)
+  const [readyFiles, setReadyFiles] = useState<{ documents: ShareableDocument[]; blobs: Blob[] } | null>(null)
   const phoneCanShareFiles = useMemo(() => canShareFiles(), [])
 
   const summary = useMemo(() => customerAccountSummary(customer.id, shipments, payments, extraCharges), [customer.id, shipments, payments, extraCharges])
@@ -210,6 +211,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   }
 
   function toggleSelected(key: string) {
+    setReadyFiles(null)
     setSelected(current => {
       const next = new Set(current)
       if (next.has(key)) next.delete(key)
@@ -219,6 +221,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   }
 
   function toggleAllVisible() {
+    setReadyFiles(null)
     setSelected(current => {
       const next = new Set(current)
       if (allVisibleSelected) visibleDocuments.forEach(doc => next.delete(doc.key))
@@ -281,21 +284,34 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     if (list) setBulkShare(list)
   }
 
-  /** Phones: attach the PDFs themselves to WhatsApp (or any app) through the share sheet. */
-  async function shareSelectedFiles() {
+  /**
+   * Phones/PCs with a share sheet: attach the PDFs themselves (e.g. to WhatsApp).
+   * The share sheet only opens straight from a click, so the PDFs are prepared
+   * first and a second button ("Send N PDF files now") opens it.
+   */
+  async function prepareSelectedFiles() {
     const list = sendableSelection()
     if (!list) return
     try {
       const blobs = await buildDocuments(list, (done, total) => setBulkBusy(`Preparing ${Math.min(done + 1, total)} of ${total}…`))
-      setBulkBusy(null)
-      const shared = await shareFiles(list, blobs, `${settings.companyName}: ${list.map(doc => doc.title).join(', ')}`)
-      if (shared) toast.success('Documents handed to the app you chose.')
+      setReadyFiles({ documents: list, blobs })
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'This phone could not share the files.')
+      toast.error(error instanceof Error ? error.message : 'The documents could not be prepared.')
     } finally {
       setBulkBusy(null)
     }
   }
+
+  async function sendReadyFiles() {
+    if (!readyFiles) return
+    try {
+      const shared = await shareFiles(readyFiles.documents, readyFiles.blobs, `${settings.companyName}: ${readyFiles.documents.map(doc => doc.title).join(', ')}`)
+      if (shared) { toast.success('Documents handed to the app you chose.'); setReadyFiles(null) }
+    } catch (error) {
+      toast.error(error instanceof Error ? `This device could not share the files: ${error.message}` : 'This device could not share the files.')
+    }
+  }
+
 
   const currencies = CURRENCY_ORDER.filter(currency => summary.byCurrency[currency])
   const totalOutstanding = currencies.filter(currency => (summary.byCurrency[currency]?.outstanding ?? 0) > 0)
@@ -449,8 +465,10 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
                 <button type="button" onClick={() => void viewSelected()} disabled={!!bulkBusy} className="secondary-button min-h-10 px-3 text-xs disabled:opacity-50">View together</button>
                 <button type="button" onClick={() => void downloadSelected()} disabled={!!bulkBusy} className="secondary-button min-h-10 px-3 text-xs disabled:opacity-50">Download (1 PDF)</button>
                 <button type="button" onClick={sendSelected} disabled={!!bulkBusy} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"><ShareIcon /> WhatsApp / Email</button>
-                {phoneCanShareFiles && <button type="button" onClick={() => void shareSelectedFiles()} disabled={!!bulkBusy} className="inline-flex min-h-10 items-center rounded-lg border border-emerald-300 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Send PDF files</button>}
-                <button type="button" onClick={() => setSelected(new Set())} disabled={!!bulkBusy} className="min-h-10 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-slate-800">Clear</button>
+                {phoneCanShareFiles && (readyFiles
+                  ? <button type="button" onClick={() => void sendReadyFiles()} className="inline-flex min-h-10 items-center rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800">Send {readyFiles.documents.length} PDF file{readyFiles.documents.length === 1 ? '' : 's'} now</button>
+                  : <button type="button" onClick={() => void prepareSelectedFiles()} disabled={!!bulkBusy} className="inline-flex min-h-10 items-center rounded-lg border border-emerald-300 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Send PDF files</button>)}
+                <button type="button" onClick={() => { setSelected(new Set()); setReadyFiles(null) }} disabled={!!bulkBusy} className="min-h-10 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-slate-800">Clear</button>
               </div>
             )}
 
