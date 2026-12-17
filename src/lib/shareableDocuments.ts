@@ -1,5 +1,6 @@
+import type { StatementShipmentRow } from './pdf'
 import type { CargoExtraCharge, CompanySettings, Customer, PackingAllocation, PackingBox, PackingList, PaymentRecord, Shipment } from '../types'
-import { generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
+import { generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
 import { blobFromObjectUrl } from './documentShare'
 import type { ShareableDocument } from './documentShare'
 import { SHARE_DOCUMENT_LABELS, shareFileName } from './documentShareText'
@@ -48,6 +49,12 @@ export function paymentReceiptDocument(payment: PaymentRecord, shipment: Shipmen
 export function packingListDocument(list: PackingList, shipments: Shipment[], boxes: PackingBox[], allocations: PackingAllocation[], customers: Customer[], settings: CompanySettings): ShareableDocument {
   return { key: `pl-${list.id}`, ...base('PACKING_LIST', list.listId, undefined), packingListId: list.id, recipientName: undefined,
     build: () => fromViewUrl(() => printPackingList(list, shipments, boxes, allocations, customers, settings, 'view')) }
+}
+
+export function statementDocument(customer: Customer, rows: StatementShipmentRow[], payments: PaymentRecord[], settings: CompanySettings, today: string): ShareableDocument {
+  const number = customer.customerCode || customer.name
+  return { key: `stm-${customer.id}`, ...base('STATEMENT', number, customer), title: `Customer Statement — ${number} (${today})`, fileName: shareFileName('STATEMENT', `${number}-${today}`),
+    build: () => fromViewUrl(() => generateCustomerStatementPDF(customer, rows, payments, settings, today, 'view')) }
 }
 
 /** Every document for one shipment: invoice, goods received note, label and each payment receipt. */

@@ -4,19 +4,25 @@ import { useAppStore } from '../store/useAppStore'
 import { useAuthStore } from '../store/useAuthStore'
 import { hasPermission } from '../lib/permissions'
 import { customerAccountSummary, isCountedPayment, isCustomerPayment } from '../lib/customerAccount'
-import { generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShippingLabel, type StatementShipmentRow } from '../lib/pdf'
+import { generateCustomerStatementPDF, type StatementShipmentRow } from '../lib/pdf'
+import { grnDocument, invoiceDocument, labelDocument, packingListDocument, paymentReceiptDocument, statementDocument } from '../lib/shareableDocuments'
+import type { ShareableDocument } from '../lib/documentShare'
+import { buildDocuments, canShareFiles, downloadBlob, mergePdfs, shareFiles } from '../lib/documentBundle'
+import { bundleFileName } from '../lib/documentShareText'
 import { businessToday } from '../lib/businessDate'
 import { statementWhatsappMessage, whatsappLink } from '../lib/whatsapp'
 import { CARGO_EXTRA_CHARGE_LABELS, formatAmount } from '../types'
 import type { Currency, Customer, PaymentRecord } from '../types'
 import { PaymentBadge, StatusBadge } from '../components/StatusBadge'
 import PDFViewer from '../components/PDFViewer'
+import ShareDocumentDialog, { ShareIcon } from '../components/ShareDocumentDialog'
+import BulkShareDialog from '../components/BulkShareDialog'
 import type { Screen } from '../App'
 
 interface Props { customerId: string; onNavigate: (s: Screen, id?: string) => void }
 
 type Tab = 'shipments' | 'payments' | 'documents' | 'charges'
-type DocKind = 'invoice' | 'receipt' | 'label' | 'packing-list'
+type DocKind = 'statement' | 'invoice' | 'grn' | 'receipt' | 'label' | 'packing-list'
 
 interface DocRow {
   key: string
@@ -30,8 +36,17 @@ interface DocRow {
   packingListId?: string
 }
 
-const DOC_LABELS: Record<DocKind, string> = { invoice: 'Invoice', receipt: 'Receipt', label: 'Shipping Label', 'packing-list': 'Packing List' }
+const DOC_LABELS: Record<DocKind, string> = { statement: 'Statement', invoice: 'Invoice', grn: 'GRN', receipt: 'Receipt', label: 'Shipping Label', 'packing-list': 'Packing List' }
+const DOC_FILTERS: Array<{ kind: DocKind | 'all'; label: string }> = [
+  { kind: 'all', label: 'All' }, { kind: 'invoice', label: 'Invoices' }, { kind: 'receipt', label: 'Receipts' }, { kind: 'grn', label: 'GRNs' },
+  { kind: 'label', label: 'Labels' }, { kind: 'statement', label: 'Statement' }, { kind: 'packing-list', label: 'Packing Lists' },
+]
+/** Packing lists show other customers' cargo, so they are never sent to a customer. */
+const sendable = (kind: DocKind) => kind !== 'packing-list'
+const MAX_BULK = 40
 const DOC_COLORS: Record<DocKind, string> = {
+  statement: 'bg-slate-200 text-slate-700',
+  grn: 'bg-sky-100 text-sky-700',
   invoice: 'bg-navy-100 text-navy-700',
   receipt: 'bg-emerald-100 text-emerald-700',
   label: 'bg-amber-100 text-amber-700',
@@ -64,6 +79,12 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   const [tab, setTab] = useState<Tab>('shipments')
   const [loadingDoc, setLoadingDoc] = useState<string | null>(null)
   const [viewer, setViewer] = useState<{ url: string; title: string; download: () => void } | null>(null)
+  const [docFilter, setDocFilter] = useState<DocKind | 'all'>('all')
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [bulkBusy, setBulkBusy] = useState<string | null>(null)
+  const [bulkShare, setBulkShare] = useState<ShareableDocument[] | null>(null)
+  const [shareOne, setShareOne] = useState<ShareableDocument | null>(null)
+  const phoneCanShareFiles = useMemo(() => canShareFiles(), [])
 
   const summary = useMemo(() => customerAccountSummary(customer.id, shipments, payments, extraCharges), [customer.id, shipments, payments, extraCharges])
   const shipmentIds = useMemo(() => new Set(summary.rows.map(row => row.shipment.id)), [summary.rows])
@@ -83,6 +104,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     const rows: DocRow[] = []
     for (const { shipment, financial, currency, voided } of summary.rows) {
       rows.push({ key: `inv-${shipment.id}`, kind: 'invoice', number: shipment.invoiceNumber || shipment.trackingNumber, detail: `${shipment.trackingNumber}${voided ? ' · VOIDED' : ''}`, date: shipment.createdAt, amount: formatAmount(financial.totalDue, currency), shipmentId: shipment.id })
+      rows.push({ key: `grn-${shipment.id}`, kind: 'grn', number: shipment.trackingNumber, detail: `Goods Received Note · ${shipment.description}`, date: shipment.createdAt, shipmentId: shipment.id })
       rows.push({ key: `lbl-${shipment.id}`, kind: 'label', number: `LBL-${shipment.trackingNumber}`, detail: shipment.description, date: shipment.createdAt, shipmentId: shipment.id })
     }
     if (canSeePayments) {
@@ -95,8 +117,16 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
       const own = list.shipmentIds.filter(id => shipmentIds.has(id)).length
       rows.push({ key: `pl-${list.id}`, kind: 'packing-list', number: list.listId, detail: `${list.status} · ${own} of ${list.shipmentIds.length} shipments are this customer's`, date: list.createdAt, packingListId: list.id })
     }
-    return rows.sort((a, b) => b.date.localeCompare(a.date))
-  }, [summary.rows, customerPayments, customerPackingLists, shipmentById, shipmentIds, canSeePayments])
+    rows.sort((a, b) => b.date.localeCompare(a.date))
+    // The account statement is always today's, so it sits at the top.
+    if (canSeePayments && summary.rows.length) rows.unshift({ key: `stm-${customer.id}`, kind: 'statement', number: customer.customerCode || customer.name, detail: 'Account statement as of today: invoiced, paid and owed', date: businessToday() })
+    return rows
+  }, [summary.rows, customerPayments, customerPackingLists, shipmentById, shipmentIds, canSeePayments, customer.id, customer.customerCode, customer.name])
+
+  const visibleDocuments = useMemo(() => docFilter === 'all' ? documents : documents.filter(doc => doc.kind === docFilter), [documents, docFilter])
+  const docCounts = useMemo(() => documents.reduce<Record<string, number>>((counts, doc) => ({ ...counts, [doc.kind]: (counts[doc.kind] ?? 0) + 1 }), { all: documents.length }), [documents])
+  const selectedDocs = useMemo(() => documents.filter(doc => selected.has(doc.key)), [documents, selected])
+  const allVisibleSelected = visibleDocuments.length > 0 && visibleDocuments.every(doc => selected.has(doc.key))
 
   const displayName = customer.company || customer.name
   const statementRows = useMemo((): StatementShipmentRow[] => summary.rows.map(row => ({
@@ -125,46 +155,145 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     unpaidShipments: summary.rows.filter(row => !row.voided && row.financial.balance > 0.005).map(row => row.shipment.trackingNumber),
   }))
 
-  async function resolveDoc(doc: DocRow): Promise<{ url: string; download: () => void } | null> {
+  function shareableFor(doc: DocRow): ShareableDocument | null {
     const shipment = doc.shipmentId ? shipmentById.get(doc.shipmentId) : undefined
-    if (doc.kind === 'invoice' && shipment) {
-      const shipmentPayments = getPaymentsForShipment(shipment.id)
-      const charges = getExtraChargesForShipment(shipment.id)
-      const url = await generateInvoicePDF(shipment, customer, shipmentPayments, settings, charges, 'view')
-      return { url, download: () => { generateInvoicePDF(shipment, customer, shipmentPayments, settings, charges, 'download') } }
-    }
+    if (doc.kind === 'statement') return statementDocument(customer, statementRows, customerPayments, settings, doc.date)
+    if (doc.kind === 'invoice' && shipment) return invoiceDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
+    if (doc.kind === 'grn' && shipment) return grnDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
+    if (doc.kind === 'label' && shipment) return labelDocument(shipment, customer, settings)
     if (doc.kind === 'receipt' && shipment && doc.paymentId) {
       const payment = payments.find(candidate => candidate.id === doc.paymentId)
-      if (!payment) return null
-      const shipmentPayments = getPaymentsForShipment(shipment.id)
-      const charges = getExtraChargesForShipment(shipment.id)
-      const url = await printPaymentReceipt(payment, shipment, customer, settings, shipmentPayments, charges, 'view')
-      return { url, download: () => { printPaymentReceipt(payment, shipment, customer, settings, shipmentPayments, charges, 'download') } }
-    }
-    if (doc.kind === 'label' && shipment) {
-      const url = await printShippingLabel(shipment, customer, settings, 'view')
-      return { url, download: () => { printShippingLabel(shipment, customer, settings, 'download') } }
+      return payment ? paymentReceiptDocument(payment, shipment, customer, settings, getPaymentsForShipment(shipment.id), getExtraChargesForShipment(shipment.id)) : null
     }
     if (doc.kind === 'packing-list' && doc.packingListId) {
       const list = packingLists.find(candidate => candidate.id === doc.packingListId)
       if (!list) return null
-      const listShipments = shipments.filter(candidate => list.shipmentIds.includes(candidate.id))
-      const boxes = packingBoxes.filter(box => box.packingListId === list.id)
-      const url = await printPackingList(list, listShipments, boxes, packingAllocations, customers, settings, 'view')
-      return { url, download: () => { printPackingList(list, listShipments, boxes, packingAllocations, customers, settings, 'download') } }
+      return packingListDocument(list, shipments.filter(candidate => list.shipmentIds.includes(candidate.id)), packingBoxes.filter(box => box.packingListId === list.id), packingAllocations, customers, settings)
     }
     return null
   }
 
+  function showPdf(blob: Blob, title: string, fileName: string) {
+    const url = URL.createObjectURL(blob)
+    setViewer({ url, title, download: () => downloadBlob(blob, fileName) })
+  }
+
+  function closeViewer() {
+    if (viewer?.url.startsWith('blob:')) URL.revokeObjectURL(viewer.url)
+    setViewer(null)
+  }
+
   async function openDoc(doc: DocRow) {
+    const shareable = shareableFor(doc)
+    if (!shareable) { toast.error('This document is no longer available.'); return }
     setLoadingDoc(doc.key)
     try {
-      const result = await resolveDoc(doc)
-      if (result) setViewer({ url: result.url, title: `${DOC_LABELS[doc.kind]} — ${doc.number}`, download: result.download })
+      showPdf(await shareable.build(), shareable.title, shareable.fileName)
     } catch {
       toast.error('Failed to generate document')
     } finally {
       setLoadingDoc(null)
+    }
+  }
+
+  async function downloadDoc(doc: DocRow) {
+    const shareable = shareableFor(doc)
+    if (!shareable) { toast.error('This document is no longer available.'); return }
+    setLoadingDoc(`dl-${doc.key}`)
+    try {
+      downloadBlob(await shareable.build(), shareable.fileName)
+    } catch {
+      toast.error('Failed to generate document')
+    } finally {
+      setLoadingDoc(null)
+    }
+  }
+
+  function toggleSelected(key: string) {
+    setSelected(current => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  function toggleAllVisible() {
+    setSelected(current => {
+      const next = new Set(current)
+      if (allVisibleSelected) visibleDocuments.forEach(doc => next.delete(doc.key))
+      else visibleDocuments.forEach(doc => next.add(doc.key))
+      return next
+    })
+  }
+
+  function selectedShareables(): ShareableDocument[] | null {
+    if (selectedDocs.length > MAX_BULK) { toast.error(`Select up to ${MAX_BULK} documents at a time.`); return null }
+    const list = selectedDocs.map(shareableFor).filter((doc): doc is ShareableDocument => doc !== null)
+    if (!list.length) { toast.error('Select at least one document.'); return null }
+    return list
+  }
+
+  /** Builds the selected PDFs and joins them into one, in the order shown. */
+  async function buildSelectedBundle(): Promise<{ blob: Blob; fileName: string; count: number } | null> {
+    const list = selectedShareables()
+    if (!list) return null
+    const blobs = await buildDocuments(list, (done, total) => setBulkBusy(`Preparing ${Math.min(done + 1, total)} of ${total}…`))
+    setBulkBusy('Joining into one PDF…')
+    const blob = list.length === 1 ? blobs[0] : await mergePdfs(blobs)
+    return { blob, fileName: list.length === 1 ? list[0].fileName : bundleFileName(customer.customerCode || displayName, list.length, businessToday()), count: list.length }
+  }
+
+  async function viewSelected() {
+    try {
+      const bundle = await buildSelectedBundle()
+      if (bundle) showPdf(bundle.blob, `${displayName} · ${bundle.count} document${bundle.count === 1 ? '' : 's'}`, bundle.fileName)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The documents could not be prepared.')
+    } finally {
+      setBulkBusy(null)
+    }
+  }
+
+  async function downloadSelected() {
+    try {
+      const bundle = await buildSelectedBundle()
+      if (bundle) { downloadBlob(bundle.blob, bundle.fileName); toast.success(`${bundle.count} document${bundle.count === 1 ? '' : 's'} downloaded as one PDF.`) }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The documents could not be prepared.')
+    } finally {
+      setBulkBusy(null)
+    }
+  }
+
+  function sendableSelection(): ShareableDocument[] | null {
+    const skipped = selectedDocs.filter(doc => !sendable(doc.kind)).length
+    const list = selectedShareables()
+    if (!list) return null
+    const toSend = list.filter(doc => doc.type !== 'PACKING_LIST')
+    if (skipped) toast(`${skipped} packing list${skipped === 1 ? ' was' : 's were'} left out: packing lists show other customers' cargo.`, { duration: 6000 })
+    if (!toSend.length) { toast.error('Select an invoice, receipt, GRN, label or statement to send.'); return null }
+    return toSend
+  }
+
+  function sendSelected() {
+    const list = sendableSelection()
+    if (list) setBulkShare(list)
+  }
+
+  /** Phones: attach the PDFs themselves to WhatsApp (or any app) through the share sheet. */
+  async function shareSelectedFiles() {
+    const list = sendableSelection()
+    if (!list) return
+    try {
+      const blobs = await buildDocuments(list, (done, total) => setBulkBusy(`Preparing ${Math.min(done + 1, total)} of ${total}…`))
+      setBulkBusy(null)
+      const shared = await shareFiles(list, blobs, `${settings.companyName}: ${list.map(doc => doc.title).join(', ')}`)
+      if (shared) toast.success('Documents handed to the app you chose.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'This phone could not share the files.')
+    } finally {
+      setBulkBusy(null)
     }
   }
 
@@ -296,22 +425,57 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
         )}
 
         {tab === 'documents' && (
-          <ul className="divide-y divide-slate-100">
-            {!documents.length && <Empty>No documents yet.</Empty>}
-            {documents.map(doc => (
-              <li key={doc.key} className="flex items-center gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-slate-800">{doc.number}</span>
-                    <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${DOC_COLORS[doc.kind]}`}>{DOC_LABELS[doc.kind]}</span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+              <label className="mr-1 inline-flex min-h-10 cursor-pointer items-center gap-2 text-xs font-semibold text-slate-600">
+                <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} disabled={!visibleDocuments.length} className="size-4 accent-[var(--kml-primary)]" aria-label="Select all shown documents" />
+                Select all
+              </label>
+              <div className="flex flex-wrap gap-1">
+                {DOC_FILTERS.filter(filter => filter.kind === 'all' || docCounts[filter.kind]).map(filter => (
+                  <button key={filter.kind} type="button" onClick={() => setDocFilter(filter.kind)}
+                    className={`min-h-9 rounded-lg px-2.5 text-xs font-semibold ${docFilter === filter.kind ? 'text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                    style={docFilter === filter.kind ? { backgroundColor: 'var(--kml-navy)' } : undefined}>
+                    {filter.label} <span className="opacity-70">{docCounts[filter.kind] ?? 0}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {selected.size > 0 && (
+              <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-navy-100 bg-navy-50 px-4 py-2.5" data-testid="bulk-document-bar">
+                <span className="mr-auto text-sm font-semibold text-navy-800">{selected.size} selected</span>
+                {bulkBusy && <span className="text-xs text-slate-500" role="status">{bulkBusy}</span>}
+                <button type="button" onClick={() => void viewSelected()} disabled={!!bulkBusy} className="secondary-button min-h-10 px-3 text-xs disabled:opacity-50">View together</button>
+                <button type="button" onClick={() => void downloadSelected()} disabled={!!bulkBusy} className="secondary-button min-h-10 px-3 text-xs disabled:opacity-50">Download (1 PDF)</button>
+                <button type="button" onClick={sendSelected} disabled={!!bulkBusy} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"><ShareIcon /> WhatsApp / Email</button>
+                {phoneCanShareFiles && <button type="button" onClick={() => void shareSelectedFiles()} disabled={!!bulkBusy} className="inline-flex min-h-10 items-center rounded-lg border border-emerald-300 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Send PDF files</button>}
+                <button type="button" onClick={() => setSelected(new Set())} disabled={!!bulkBusy} className="min-h-10 rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-slate-800">Clear</button>
+              </div>
+            )}
+
+            <ul className="divide-y divide-slate-100">
+              {!visibleDocuments.length && <Empty>No documents yet.</Empty>}
+              {visibleDocuments.map(doc => (
+                <li key={doc.key} className={`flex items-center gap-3 px-4 py-3 ${selected.has(doc.key) ? 'bg-navy-50/50' : ''}`}>
+                  <input type="checkbox" checked={selected.has(doc.key)} onChange={() => toggleSelected(doc.key)} className="size-4 shrink-0 accent-[var(--kml-primary)]" aria-label={`Select ${DOC_LABELS[doc.kind]} ${doc.number}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-800">{doc.number}</span>
+                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${DOC_COLORS[doc.kind]}`}>{DOC_LABELS[doc.kind]}</span>
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-slate-500">{doc.detail}</div>
+                    <div className="mt-0.5 flex gap-3 text-[11px] text-slate-400"><span>{doc.date.slice(0, 10)}</span>{doc.amount && <span className="font-semibold tabular text-slate-700">{doc.amount}</span>}</div>
                   </div>
-                  <div className="mt-0.5 truncate text-xs text-slate-500">{doc.detail}</div>
-                  <div className="mt-0.5 flex gap-3 text-[11px] text-slate-400"><span>{doc.date.slice(0, 10)}</span>{doc.amount && <span className="font-semibold tabular text-slate-700">{doc.amount}</span>}</div>
-                </div>
-                <button onClick={() => openDoc(doc)} disabled={loadingDoc === doc.key} className="secondary-button min-h-11 shrink-0 px-3 text-xs">{loadingDoc === doc.key ? 'Opening…' : 'View'}</button>
-              </li>
-            ))}
-          </ul>
+                  <div className="flex shrink-0 gap-1">
+                    <button onClick={() => openDoc(doc)} disabled={loadingDoc === doc.key} className="secondary-button min-h-11 px-3 text-xs">{loadingDoc === doc.key ? 'Opening…' : 'View'}</button>
+                    <button onClick={() => downloadDoc(doc)} disabled={loadingDoc === `dl-${doc.key}`} className="secondary-button min-h-11 px-2.5 text-xs" title="Download PDF" aria-label={`Download ${DOC_LABELS[doc.kind]} ${doc.number}`}><DownloadIcon /></button>
+                    {sendable(doc.kind) && <button onClick={() => { const shareable = shareableFor(doc); if (shareable) setShareOne(shareable) }} className="secondary-button min-h-11 px-2.5 text-xs" title="Share by WhatsApp or email" aria-label={`Share ${DOC_LABELS[doc.kind]} ${doc.number}`}><ShareIcon /></button>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {tab === 'charges' && (
@@ -335,7 +499,9 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
         )}
       </section>
 
-      {viewer && <PDFViewer url={viewer.url} title={viewer.title} onClose={() => setViewer(null)} onDownload={viewer.download} />}
+      {viewer && <PDFViewer url={viewer.url} title={viewer.title} onClose={closeViewer} onDownload={viewer.download} />}
+      {shareOne && <ShareDocumentDialog open documents={[shareOne]} onClose={() => setShareOne(null)} />}
+      {bulkShare && <BulkShareDialog open documents={bulkShare} customerName={customer.name || displayName} phone={customer.phone} email={customer.email} onClose={() => setBulkShare(null)} />}
     </div>
   )
 }
@@ -382,6 +548,10 @@ function Empty({ children }: { children: React.ReactNode }) {
 
 function initialsOf(name: string) {
   return name.split(/\s+/).filter(Boolean).map(part => part[0]).join('').slice(0, 2).toUpperCase() || '?'
+}
+
+function DownloadIcon() {
+  return <svg className="size-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
 }
 
 function BackIcon() {

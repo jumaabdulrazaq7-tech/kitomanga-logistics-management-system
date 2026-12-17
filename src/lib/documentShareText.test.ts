@@ -40,3 +40,23 @@ test('email addresses are checked', () => {
   assert.equal(isValidEmail('customer@example'), false)
   assert.equal(isValidEmail('a b@example.com'), false)
 })
+
+test('several documents go in one WhatsApp message, one link each', async () => {
+  const { bulkLinksBlock, bulkShareWhatsappMessage, bulkShareEmailMessage, bulkShareEmailSubject, fillLinks, LINKS_PLACEHOLDER, bundleFileName } = await import('./documentShareText.ts')
+  const items = [
+    { type: 'INVOICE' as const, number: 'KML-INV-1', link: 'https://app.example.test/?document=1' },
+    { type: 'PAYMENT_RECEIPT' as const, number: 'KML-RCP-2', link: 'https://app.example.test/?document=2' },
+  ]
+  const template = bulkShareWhatsappMessage({ companyName: 'KITOMANGA LOGISTICS', customerName: 'Asha', count: 2, expiresAt: '2026-12-19T10:00:00Z', timeZone: 'UTC' })
+  assert.ok(template.includes(LINKS_PLACEHOLDER))
+  assert.match(template, /nyaraka 2 zako/)
+  const text = fillLinks(template, bulkLinksBlock(items, 'sw'))
+  assert.ok(!text.includes(LINKS_PLACEHOLDER))
+  assert.match(text, /1\. Ankara \(Invoice\) KML-INV-1:\nhttps:\/\/app\.example\.test\/\?document=1/)
+  assert.match(text, /2\. Risiti ya malipo KML-RCP-2:/)
+  // Staff deleted the placeholder: links still go at the end.
+  assert.ok(fillLinks('Habari', bulkLinksBlock(items, 'en')).endsWith('2. Payment Receipt KML-RCP-2:\nhttps://app.example.test/?document=2'))
+  assert.equal(bulkShareEmailSubject({ companyName: 'KML', count: 1 }), 'Your 1 document — KML')
+  assert.match(bulkShareEmailMessage({ companyName: 'KML', count: 3, expiresAt: '2026-12-19T10:00:00Z', timeZone: 'UTC' }), /your 3 documents below/)
+  assert.equal(bundleFileName('KML-CUS-0001 Asha & Co', 4, '2026-12-17'), 'Documents-KML-CUS-0001-Asha-Co-4-2026-12-17.pdf')
+})

@@ -35,6 +35,7 @@
     "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
+    "pdf-lib": "^1.17.1",
     "qr-scanner": "1.4.2",
     "qrcode.react": "^4.2.0",
     "react": "^19.0.0",
