@@ -120,3 +120,18 @@ export function isCustomerPayment(payment: PaymentRecord, shipmentIds: Set<strin
 export function isCountedPayment(payment: PaymentRecord): boolean {
   return payment.status === undefined || payment.status === 'POSTED' || payment.status === 'DRAFT'
 }
+
+/**
+ * How one payment is split over unpaid invoices, oldest first (the same rule
+ * record_customer_payment() uses on the server). Returns the amount for each
+ * balance, in the order given; amounts are in cents-precision.
+ */
+export function allocateOldestFirst(balances: number[], amount: number): number[] {
+  let remaining = Math.max(0, Math.round(amount * 100))
+  return balances.map(balance => {
+    const due = Math.max(0, Math.round(balance * 100))
+    const part = Math.min(due, remaining)
+    remaining -= part
+    return part / 100
+  })
+}

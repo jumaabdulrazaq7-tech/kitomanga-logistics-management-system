@@ -612,6 +612,46 @@ try {
     await page.getByRole('button', { name: 'Close' }).first().click()
   })
 
+  await step('the customer profile pays the full balance of several invoices at once', async () => {
+    // A second unpaid invoice for Demo Customer One, so the balance spans two shipments.
+    await backend.q("select set_config('request.jwt.claim.sub', $1, false)", [ADMIN_ID])
+    const extra = await backend.q("select row_to_json(s) r from public.shipments s where customer_id='cus-demo-1' order by created_at limit 1")
+    const base = extra[0].r
+    await backend.q('select public.create_shipment($1::uuid,$2::jsonb,$3::jsonb)', [crypto.randomUUID(), JSON.stringify({
+      status: 'RECEIVED', shipmentType: 'Air Cargo', cargoCategory: 'General Cargo', serviceType: 'Air Cargo',
+      customerId: 'cus-demo-1', origin: 'Dubai, UAE', destination: 'Tanzania', destinationCity: 'Dar es Salaam',
+      description: 'Second synthetic cargo', weightKg: 8, volumeCbm: 0, pcs: 1, shippingRate: 'USD 10 / KG',
+      baseRate: 80, otherCharges: 0, discount: 0, totalAmount: 80, currency: 'USD',
+      customerNameSnapshot: 'Demo Customer One', customerPhoneSnapshot: base.customer_phone_snapshot ?? '', customerEmailSnapshot: '',
+      pricingUnit: 'KG', standardRateUsd: 10, appliedRateUsd: 10, rateOverridden: false,
+      baseCurrency: 'USD', baseAmountUsd: 80, selectedExchangeRate: 1, invoiceCurrency: 'USD', invoiceAmount: 80,
+      notes: '', createdBy: 'e2e@example.test',
+    }), JSON.stringify([{ itemNumber: 1, description: 'Carton', quantity: 1, unit: 'BOX', sortOrder: 0 }])])
+    const owed = async () => Number((await backend.q(`select coalesce(sum(greatest(coalesce(s.invoice_amount, s.total_amount) - s.amount_paid, 0)), 0) n
+      from public.shipments s where s.customer_id='cus-demo-1' and s.voided_at is null`))[0].n)
+    const owedBefore = await owed()
+    await page.reload()
+    await nav('Customers')
+    await page.locator('main table').getByTitle('Open customer profile').filter({ hasText: 'Demo Customer One' }).first().click()
+    await page.getByTestId('pay-customer-balance').click()
+    const dialog = page.getByRole('dialog', { name: 'Pay customer balance' })
+    const invoices = dialog.getByTestId('customer-payment-invoices').locator('li')
+    if (await invoices.count() < 2) throw new Error(`only ${await invoices.count()} unpaid invoices listed`)
+    await page.waitForTimeout(300)
+    await shot(page, '19a-pay-customer-balance')
+    await dialog.getByRole('button', { name: /^Record / }).click()
+    const result = page.getByTestId('customer-payment-result')
+    await result.waitFor({ timeout: 15000 })
+    const receipts = (await result.innerText()).match(/KML-RCP-\d{8}-\d{4}/g) ?? []
+    if (receipts.length < 2) throw new Error(`receipts shown: ${receipts.join(', ')}`)
+    await shot(page, '19b-customer-balance-paid')
+    if (owedBefore <= 0 || await owed() !== 0) throw new Error(`owed before ${owedBefore}, after ${await owed()}`)
+    await result.getByRole('button', { name: 'View receipts' }).click()
+    await page.getByText(/Receipts · /).first().waitFor({ timeout: 20000 })
+    await page.getByRole('button', { name: 'Close' }).first().click()
+    await page.getByText('Nothing owed').first().waitFor()
+  })
+
   await step('activity log lists who did what', async () => {
     await nav('Activity Log')
     await page.getByText(/by Demo Administrator|No activity found/).first().waitFor({ timeout: 15000 })

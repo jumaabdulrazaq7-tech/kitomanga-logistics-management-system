@@ -17,6 +17,7 @@ import { PaymentBadge, StatusBadge } from '../components/StatusBadge'
 import PDFViewer from '../components/PDFViewer'
 import ShareDocumentDialog, { ShareIcon } from '../components/ShareDocumentDialog'
 import BulkShareDialog from '../components/BulkShareDialog'
+import CustomerPaymentModal from '../components/CustomerPaymentModal'
 import type { Screen } from '../App'
 
 interface Props { customerId: string; onNavigate: (s: Screen, id?: string) => void }
@@ -75,6 +76,8 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   const currentUser = useAuthStore(s => s.currentUser)
   const can = (code: Parameters<typeof hasPermission>[1]) => hasPermission(currentUser?.role, code, currentUser?.permissionsMode, currentUser?.permissions)
   const canSeePayments = can('payments.view')
+  const canRecordPayments = can('payments.create')
+  const [payOpen, setPayOpen] = useState(false)
 
   const [tab, setTab] = useState<Tab>('shipments')
   const [loadingDoc, setLoadingDoc] = useState<string | null>(null)
@@ -352,6 +355,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
             </div>
             {canSeePayments && (
               <div className="mt-3 flex flex-wrap gap-2">
+                {canRecordPayments && totalOutstanding.length > 0 && <button type="button" onClick={() => setPayOpen(true)} className="inline-flex min-h-10 items-center rounded-lg bg-cargo-500 px-3 text-xs font-semibold text-white hover:opacity-90" data-testid="pay-customer-balance">Pay full balance</button>}
                 <button type="button" onClick={openStatement} disabled={loadingDoc === 'statement'} className="secondary-button min-h-10 text-xs">{loadingDoc === 'statement' ? 'Preparing…' : 'Statement (PDF)'}</button>
                 {balanceWhatsapp && <a href={balanceWhatsapp} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center rounded-lg border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Send balance on WhatsApp</a>}
               </div>
@@ -517,6 +521,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
         )}
       </section>
 
+      {canRecordPayments && <CustomerPaymentModal open={payOpen} onClose={() => setPayOpen(false)} customer={customer} rows={summary.rows} onShowPdf={showPdf} />}
       {viewer && <PDFViewer url={viewer.url} title={viewer.title} onClose={closeViewer} onDownload={viewer.download} />}
       {shareOne && <ShareDocumentDialog open documents={[shareOne]} onClose={() => setShareOne(null)} />}
       {bulkShare && <BulkShareDialog open documents={bulkShare} customerName={customer.name || displayName} phone={customer.phone} email={customer.email} onClose={() => setBulkShare(null)} />}

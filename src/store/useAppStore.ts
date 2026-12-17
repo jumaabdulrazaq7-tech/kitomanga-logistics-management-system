@@ -6,9 +6,10 @@ import type {
   PackingBox, PackingAllocation, StatusTransitionInput,
   InventoryFilters, InventoryRow, InventoryItemDetail, InventoryLocationSummary,
   CargoExtraCharge, CargoExtraChargeInput, CreatePaymentInput, PaymentReceiptFile,
+  CreateCustomerPaymentInput, CustomerPaymentAllocation, CustomerPaymentResult,
 } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
-import { paymentErrorMessage, statusErrorMessage, extraChargeErrorMessage, shipmentCreateErrorMessage } from '../lib/domainErrors'
+import { customerPaymentErrorMessage, paymentErrorMessage, statusErrorMessage, extraChargeErrorMessage, shipmentCreateErrorMessage } from '../lib/domainErrors'
 import {
   generateId, todayDate,
 } from '../lib/autoNumber'
@@ -344,6 +345,8 @@ interface AppState {
 
   // Payment CRUD
   addPayment: (data: CreatePaymentInput) => Promise<PaymentRecord>
+  /** Pays a customer's balance in one currency across several invoices (oldest first), all or nothing. */
+  addCustomerPayment: (data: CreateCustomerPaymentInput) => Promise<CustomerPaymentResult>
   deletePayment: (id: string) => Promise<void>
   /** Uploads a JPG/PNG/PDF proof of payment and links it to the payment. */
   attachPaymentReceipt: (paymentId: string, file: File) => Promise<PaymentReceiptFile>
@@ -766,6 +769,53 @@ export const useAppStore = create<AppState>()((set, get) => ({
     } catch (error) {
       console.error('[useAppStore] record payment failed:', error)
       throw new Error(paymentErrorMessage(error))
+    }
+  },
+  addCustomerPayment: async (data) => {
+    try {
+      const response = await supabase.rpc('record_customer_payment', {
+        p_customer_id: data.customerId,
+        p_amount: data.amount,
+        p_currency: data.currency,
+        p_method: data.method,
+        p_payment_date: data.date,
+        p_note: data.note ?? null,
+        p_idempotency_key: data.idempotencyKey,
+        p_receiving_account_code: data.method === 'Cash' ? '1000' : '1010',
+      })
+      if (response.error) throw response.error
+      const result: any = unwrapRpcRow(response.data)
+      if (!Array.isArray(result?.allocations) || !result.allocations.length) {
+        throw new Error('Payment confirmation failed because the saved rows were not returned.')
+      }
+      const rows: any[] = result.allocations
+      const allocations: CustomerPaymentAllocation[] = rows.map(row => ({
+        shipmentId: row.shipmentId,
+        trackingNumber: row.trackingNumber,
+        invoiceNumber: row.invoiceNumber ?? undefined,
+        balanceBefore: Number(row.balanceBefore),
+        amount: Number(row.amount),
+        payment: mapPayment(row.payment),
+      }))
+      const confirmed = new Map(rows.map(row => [row.shipmentId as string, row]))
+      const newIds = new Set(allocations.map(row => row.payment.id))
+      set(s => ({
+        payments: [...allocations.map(row => row.payment), ...s.payments.filter(existing => !newIds.has(existing.id))],
+        shipments: s.shipments.map(sh => {
+          const row = confirmed.get(sh.id)
+          return row ? { ...sh, amountPaid: Number(row.shipmentAmountPaid), updatedAt: row.shipmentUpdatedAt ?? sh.updatedAt } : sh
+        }),
+      }))
+      return {
+        currency: result.currency,
+        amount: Number(result.amount),
+        outstandingBefore: Number(result.outstandingBefore),
+        outstandingAfter: Number(result.outstandingAfter),
+        allocations,
+      }
+    } catch (error) {
+      console.error('[useAppStore] record customer payment failed:', error)
+      throw new Error(customerPaymentErrorMessage(error))
     }
   },
   attachPaymentReceipt: async (paymentId, file) => {
