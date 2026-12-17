@@ -99,3 +99,70 @@ export function shareWhatsappMessage(input: MessageInput): string {
     input.companyName,
   ].join('\n')
 }
+
+// ---------------------------------------------------------------------------
+// Several documents at once (customer profile → select → send).
+
+export const LINKS_PLACEHOLDER = '[links]'
+
+export interface BulkShareItem {
+  type: ShareDocumentType
+  number: string
+  link: string
+}
+
+interface BulkMessageInput {
+  companyName: string
+  customerName?: string
+  count: number
+  expiresAt: string
+  timeZone?: string
+}
+
+/** One line per document: "Ankara (Invoice) KML-INV-…: https://…". */
+export function bulkLinksBlock(items: BulkShareItem[], language: 'sw' | 'en'): string {
+  const labels = language === 'sw' ? SWAHILI_LABELS : SHARE_DOCUMENT_LABELS
+  return items.map((item, index) => `${index + 1}. ${labels[item.type]} ${item.number}:\n${item.link}`).join('\n')
+}
+
+/** Replaces [links] with the links, or adds them at the end when staff removed the placeholder. */
+export function fillLinks(message: string, block: string): string {
+  return message.includes(LINKS_PLACEHOLDER) ? message.split(LINKS_PLACEHOLDER).join(block) : `${message.trimEnd()}\n\n${block}`
+}
+
+export function bulkShareWhatsappMessage(input: BulkMessageInput): string {
+  return [
+    `Habari ${input.customerName?.trim() || 'mteja wetu'},`,
+    `Tumekutumia nyaraka ${input.count} zako. Fungua au pakua kila moja hapa (viungo salama, vinafanya kazi hadi ${formatExpiry(input.expiresAt, input.timeZone)}):`,
+    '',
+    LINKS_PLACEHOLDER,
+    '',
+    'Asante kwa kufanya kazi nasi.',
+    input.companyName,
+  ].join('\n')
+}
+
+export function bulkShareEmailSubject(input: Pick<BulkMessageInput, 'companyName' | 'count'>): string {
+  return `Your ${input.count} document${input.count === 1 ? '' : 's'} — ${input.companyName}`
+}
+
+export function bulkShareEmailMessage(input: BulkMessageInput): string {
+  return [
+    `Dear ${input.customerName?.trim() || 'Customer'},`,
+    '',
+    `Please find your ${input.count} document${input.count === 1 ? '' : 's'} below. Each link opens or downloads the PDF securely (valid until ${formatExpiry(input.expiresAt, input.timeZone)}):`,
+    '',
+    LINKS_PLACEHOLDER,
+    '',
+    'If you have any questions, simply reply to this email.',
+    '',
+    'Kind regards,',
+    input.companyName,
+  ].join('\n')
+}
+
+/** File name for several documents merged into one PDF. */
+export function bundleFileName(owner: string, count: number, date: string): string {
+  const slug = `Documents-${owner}-${count}-${date}`.replace(/[^0-9A-Za-z_-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+  return `${slug.slice(0, 110) || 'documents'}.pdf`
+}
