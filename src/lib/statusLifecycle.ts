@@ -18,7 +18,7 @@ export function isCorrection(current: ShipmentStatus, requested: ShipmentStatus)
   return STATUS_MILESTONES.some(status => statusRank(status) > from && statusRank(status) < to)
 }
 
-/** Statuses a user can pick: normal next steps first, then (Admin/Manager) corrections. */
+/** Statuses a user can pick: normal next steps first, then corrections (with a reason). */
 export function statusChoices(current: ShipmentStatus, canCorrect: boolean): { next: ShipmentStatus[]; corrections: ShipmentStatus[] } {
   const others = STATUS_ORDER.filter(status => status !== current)
   return {
@@ -27,8 +27,10 @@ export function statusChoices(current: ShipmentStatus, canCorrect: boolean): { n
   }
 }
 
+// Every staff member can skip or reverse a stage (a reason is required, and
+// Change History records who did it), the same as transition_shipment_status.
 export function canCorrectStatus(role: UserRole | 'Operations Staff' | undefined): boolean {
-  return role === 'Admin' || role === 'Manager'
+  return Boolean(role)
 }
 
 export function validateStatusTransition(
@@ -40,7 +42,7 @@ export function validateStatusTransition(
   if (input.status === current) errors.push('Choose a different status.')
   const correction = isCorrection(current, input.status)
   if (correction && !canCorrectStatus(role)) {
-    errors.push('Only an Admin or Manager can skip or reverse lifecycle stages.')
+    errors.push('Sign in to change the status.')
   }
   if (correction && !input.correctionReason?.trim()) {
     errors.push('Reason for status correction is required.')

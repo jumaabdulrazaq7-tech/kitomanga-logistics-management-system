@@ -10,8 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src supabase/functions",
     "format": "oxfmt",
-    "test": "node --experimental-strip-types --test src/lib/pricing.test.ts src/lib/packing.test.ts src/lib/statusLifecycle.test.ts src/lib/accounting.test.ts src/lib/inventory.test.ts src/lib/autoNumber.test.ts src/lib/domainErrors.test.ts src/lib/shipmentCorrection.test.ts src/lib/appUpdate.test.ts src/lib/shipmentDraft.test.ts src/lib/escpos.test.ts src/lib/dashboardStats.test.ts src/lib/businessDate.test.ts src/lib/fetchAll.test.ts src/lib/csv.test.ts src/lib/whatsapp.test.ts src/lib/aging.test.ts src/lib/customerAccount.test.ts src/lib/customerSort.test.ts src/lib/paymentReceipt.test.ts src/lib/documentShareText.test.ts",
-    "test:db": "pnpm test:db:migrations && pnpm test:db:numbering && pnpm test:db:corrections && pnpm test:db:website-tracking && pnpm test:db:drafts && pnpm test:db:per-item && pnpm test:db:per-item-currency && pnpm test:db:security && pnpm test:db:delivery-proof && pnpm test:db:status-sharing-receipts",
+    "test": "node --experimental-strip-types --test src/lib/pricing.test.ts src/lib/packing.test.ts src/lib/statusLifecycle.test.ts src/lib/accounting.test.ts src/lib/inventory.test.ts src/lib/autoNumber.test.ts src/lib/domainErrors.test.ts src/lib/shipmentCorrection.test.ts src/lib/appUpdate.test.ts src/lib/shipmentDraft.test.ts src/lib/escpos.test.ts src/lib/dashboardStats.test.ts src/lib/businessDate.test.ts src/lib/fetchAll.test.ts src/lib/csv.test.ts src/lib/whatsapp.test.ts src/lib/aging.test.ts src/lib/customerAccount.test.ts src/lib/customerSort.test.ts src/lib/paymentReceipt.test.ts src/lib/documentShareText.test.ts src/lib/shipmentHistory.test.ts src/lib/loginHistory.test.ts",
+    "test:db": "pnpm test:db:migrations && pnpm test:db:numbering && pnpm test:db:corrections && pnpm test:db:website-tracking && pnpm test:db:drafts && pnpm test:db:per-item && pnpm test:db:per-item-currency && pnpm test:db:security && pnpm test:db:delivery-proof && pnpm test:db:status-sharing-receipts && pnpm test:db:login-history && pnpm test:db:reviews",
     "test:db:security": "node supabase/tests/securityHardening.test.mjs",
     "test:db:website-tracking": "node supabase/tests/websiteTracking.test.mjs",
     "test:db:migrations": "node supabase/tests/helpers/localPostgres.mjs",
@@ -23,7 +23,9 @@
     "test:db:per-item": "node supabase/tests/perItemPricing.test.mjs",
     "test:db:per-item-currency": "node supabase/tests/perItemCurrency.test.mjs",
     "test:db:delivery-proof": "node supabase/tests/deliveryProof.test.mjs",
-    "test:db:status-sharing-receipts": "node supabase/tests/statusSharingReceipts.test.mjs"
+    "test:db:status-sharing-receipts": "node supabase/tests/statusSharingReceipts.test.mjs",
+    "test:db:login-history": "node supabase/tests/staffLoginHistory.test.mjs",
+    "test:db:reviews": "node supabase/tests/customerReviews.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.6.3",
@@ -57,7 +59,7 @@
     "typescript": "^5.7.0",
     "vite": "^8.0.0"
   },
-  "description": "KITOMANGA LOGISTICS Management System \u2014 internal cargo, warehouse, invoicing and finance operations.",
+  "description": "KITOMANGA LOGISTICS Management System — internal cargo, warehouse, invoicing and finance operations.",
   "pnpm": {
     "overrides": {
       "dompurify": "^3.4.17"

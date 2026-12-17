@@ -42,7 +42,7 @@ const browser = await chromium.launch()
 const results = []
 const consoleErrors = []
 const record = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}${detail ? ` — ${detail}` : ''}`) }
-const step = async (name, fn) => { try { await fn(); record(name, true) } catch (error) { record(name, false, error.message.split('\n')[0]); try { await pageRef?.keyboard.press('Escape'); await pageRef?.screenshot({ path: path.join(outDir, `fail-${results.length}.png`) }) } catch {} } }
+const step = async (name, fn) => { try { await fn(); record(name, true) } catch (error) { record(name, false, error.message.split('\n').slice(0, 3).join(' | ')); try { await pageRef?.keyboard.press('Escape'); await pageRef?.screenshot({ path: path.join(outDir, `fail-${results.length}.png`) }) } catch {} } }
 let pageRef
 
 async function newPage(viewport) {
@@ -119,6 +119,58 @@ try {
     await page.waitForTimeout(800)
     await page.getByText(/KML-INV-\d{8}-0001|KML-RCP-\d{8}-0001/).first().waitFor()
     await shot(page, '04-shipment-detail')
+  })
+
+  await step('an ordinary staff member can edit a shipment and Change History shows who did it', async () => {
+    await backend.q("select set_config('request.jwt.claim.sub', '', false)")
+    await backend.q("update public.staff_profiles set role='Operations Staff' where id in (select id from auth.users where email=$1)", ['admin@example.test'])
+    try {
+    await page.reload()
+    await page.locator('aside').waitFor()
+    await nav('Shipments')
+    await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
+    await page.getByRole('button', { name: 'Edit Shipment' }).click()
+    await page.getByLabel('Shipment notes').fill('Customer asked to hold at the Dar office')
+    await page.getByLabel('Reason for correction *').fill('Customer called')
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    const history = page.getByTestId('shipment-change-history')
+    await history.getByText(/Shipment edited \(invoice revision \d+\)/).first().waitFor({ timeout: 15000 })
+    await history.getByText('Customer called').waitFor()
+    await history.scrollIntoViewIfNeeded()
+    await shot(page, '04b-change-history')
+    await page.getByRole('button', { name: 'Update Status' }).first().click()
+    await page.getByText(/Correct the status \(skip or go back\)/).click()
+    await page.getByRole('radiogroup', { name: 'Status correction' }).getByText('Delivered').waitFor()
+    await shot(page, '04c-staff-status-correction')
+    await page.keyboard.press('Escape')
+    } finally {
+      await backend.q("select set_config('request.jwt.claim.sub', '', false)")
+    await backend.q("update public.staff_profiles set role='Admin' where id in (select id from auth.users where email=$1)", ['admin@example.test'])
+      await page.reload()
+      await page.locator('aside').waitFor()
+    }
+  })
+
+  await step('Staff Management shows when each user logged in', async () => {
+    await nav('Staff Management')
+    const history = page.getByTestId('staff-login-history')
+    await history.getByRole('row').nth(1).waitFor({ timeout: 15000 })
+    const [row] = await backend.q("select count(*)::int n from public.staff_login_events where event = 'LOGIN'")
+    if (row.n < 1) throw new Error('login was not recorded')
+    await history.scrollIntoViewIfNeeded()
+    await shot(page, '04e-login-history')
+  })
+
+  await step('a website review waits for approval and appears on the website after an Admin approves it', async () => {
+    await backend.q("select public.submit_customer_review('Asha M', 5, 'Huduma nzuri sana, mzigo ulifika salama.', 'Dar es Salaam', 'sw', 'qr')")
+    await nav('Customer Reviews')
+    await page.getByText('Huduma nzuri sana, mzigo ulifika salama.').waitFor({ timeout: 15000 })
+    await shot(page, '04d-customer-reviews')
+    await page.getByRole('button', { name: 'Approve · show on website' }).click()
+    await page.getByRole('tab', { name: /On website/ }).click()
+    await page.getByText('Huduma nzuri sana, mzigo ulifika salama.').waitFor()
+    const [row] = await backend.q('select public.get_public_reviews(10) as r')
+    if (row.r.count !== 1) throw new Error('approved review is not public')
   })
 
   await step('customers list shows KML-CUS numbers', async () => {

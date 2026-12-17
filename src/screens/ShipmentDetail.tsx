@@ -9,6 +9,7 @@ import { StatusBadge, PaymentBadge } from '../components/StatusBadge'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import EditShipmentModal from '../components/EditShipmentModal'
+import ShipmentChangeHistory from '../components/ShipmentChangeHistory'
 import { QRCodeSVG } from 'qrcode.react'
 import { generateInvoicePDF, printPaymentReceipt, printShipmentReceipt } from '../lib/pdf'
 import { itemQrUrl } from '../lib/itemStickers'
@@ -471,7 +472,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
           {shipment.voidedAt && <span className="inline-flex rounded-full bg-slate-800 px-2.5 py-1 text-xs font-bold text-white ring-1 ring-slate-900" title={shipment.voidedReason}>Voided</span>}
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          {(currentUser?.role === 'Admin' || currentUser?.role === 'Manager') && hasPermission(currentUser.role, 'shipments.edit', currentUser.permissionsMode, currentUser.permissions) && hasPermission(currentUser.role, 'invoices.edit', currentUser.permissionsMode, currentUser.permissions) && !shipment.voidedAt && shipment.invoiceFinalizedAt && (
+          {currentUser && hasPermission(currentUser.role, 'shipments.edit', currentUser.permissionsMode, currentUser.permissions) && !shipment.voidedAt && shipment.invoiceFinalizedAt && (
             <button onClick={() => setEditModal(true)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><EditIcon /> Edit Shipment</button>
           )}
           <button onClick={() => { void generateInvoicePDF(shipment, customer, shipmentPayments, settings, shipmentExtraCharges, 'download').catch(() => toast.error('Invoice could not be generated. Please try again.')) }} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><PrintIcon /> Print Invoice</button>
@@ -762,6 +763,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
               })}
             </ol>
           </PanelCard>
+          <ShipmentChangeHistory shipment={shipment} />
         </div>
       </div>
 
@@ -849,7 +851,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
             </div>
             {statusOptions.corrections.length > 0 && (
               <details className="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2" open={Boolean(statusForm.status && isCorrection(shipment.status, statusForm.status))}>
-                <summary className="cursor-pointer text-xs font-semibold text-amber-800">Correct the status (skip or go back) — Admin / Manager</summary>
+                <summary className="cursor-pointer text-xs font-semibold text-amber-800">Correct the status (skip or go back) — reason required</summary>
                 <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="Status correction">
                   {statusOptions.corrections.map(status => (
                     <StatusChoice key={status} status={status} selected={statusForm.status === status} onPick={pickStatus} />

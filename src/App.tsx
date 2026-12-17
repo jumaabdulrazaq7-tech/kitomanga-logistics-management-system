@@ -36,6 +36,7 @@ const Settings = lazy(() => import('./screens/Settings'))
 const AgentConnections = lazy(() => import('./screens/AgentConnections'))
 const StaffRoles = lazy(() => import('./screens/StaffRoles'))
 const FinancialReports = lazy(() => import('./screens/FinancialReports'))
+const CustomerReviews = lazy(() => import('./screens/CustomerReviews'))
 const ActivityLog = lazy(() => import('./screens/ActivityLog'))
 
 function FolderOpenIcon() {
@@ -61,6 +62,7 @@ export type Screen =
   | 'settings'
   | 'agents'
   | 'activity'
+  | 'reviews'
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: GridIcon, screen: 'dashboard' as Screen, permission: 'dashboard.view' as PermissionCode },
@@ -70,6 +72,7 @@ const NAV_ITEMS = [
   { id: 'scan-item', label: 'Scan Item', icon: QrScanIcon, screen: 'scan-item' as Screen, permission: 'packing.view' as PermissionCode },
   { id: 'storage', label: 'Storage', icon: WarehouseIcon, screen: 'storage' as Screen, permission: 'packing.view' as PermissionCode },
   { id: 'payments', label: 'Payments', icon: ReceiptIcon, screen: 'payments' as Screen, permission: 'payments.view' as PermissionCode },
+  { id: 'reviews', label: 'Customer Reviews', icon: StarIcon, screen: 'reviews' as Screen, permission: 'dashboard.view' as PermissionCode },
   { id: 'divider1', label: '', icon: null, screen: null as unknown as Screen },
   { id: 'expenses', label: 'Expenses', icon: WalletIcon, screen: 'expenses' as Screen, permission: 'expenses.view' as PermissionCode },
   { id: 'reports', label: 'Financial Reports', icon: ChartIcon, screen: 'reports' as Screen, permission: 'reports.view' as PermissionCode },
@@ -97,6 +100,7 @@ const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
   settings: 'settings.view',
   agents: 'payments.view',
   activity: 'reports.view',
+  reviews: 'dashboard.view',
 }
 
 const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>> = {
@@ -117,6 +121,7 @@ const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>>
   settings: { title: 'Company Settings', eyebrow: 'Configuration' },
   agents: { title: 'Agents & Approvals', eyebrow: 'n8n connections' },
   activity: { title: 'Activity Log', eyebrow: 'Who did what' },
+  reviews: { title: 'Customer Reviews', eyebrow: 'Website feedback' },
 }
 
 export default function App() {
@@ -389,7 +394,8 @@ export default function App() {
           {screen === 'agents' && <AgentConnections />}
           {screen === 'staff' && <StaffRoles onNavigate={navigate} />}
           {screen === 'reports' && <FinancialReports />}
-          {screen === 'activity' && <ActivityLog onNavigate={navigate} />}</>}
+          {screen === 'activity' && <ActivityLog onNavigate={navigate} />}
+          {screen === 'reviews' && <CustomerReviews />}</>}
           </Suspense>
         </main>
       </div>
@@ -456,6 +462,9 @@ function WalletIcon() {
 }
 function ChartIcon({ className }: { className?: string }) {
   return <svg className={className || 'size-4'} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+}
+function StarIcon() {
+  return <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.48 3.5a.56.56 0 011.04 0l2.13 5.11 5.52.44c.5.04.7.66.32.99l-4.2 3.6 1.28 5.38a.56.56 0 01-.84.61L12 16.77l-4.73 2.86a.56.56 0 01-.84-.61l1.28-5.38-4.2-3.6a.56.56 0 01.32-.99l5.52-.44 2.13-5.11z" /></svg>
 }
 function ShieldIcon() {
   return <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>

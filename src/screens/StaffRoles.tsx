@@ -7,6 +7,7 @@ import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import PageHeader from '../components/PageHeader'
 import Avatar from '../components/Avatar'
+import StaffLoginHistory from '../components/StaffLoginHistory'
 import type { Screen } from '../App'
 import type { User, UserRole } from '../types'
 import { useAppStore } from '../store/useAppStore'
@@ -250,6 +251,7 @@ export default function StaffRoles(_props: Props) {
         {users.map(user => <StaffCard key={user.id} user={user} isCurrent={user.id === currentUser?.id} onEdit={openEdit} onReset={openReset} onStatus={setStatusTarget} />)}
       </section>
 
+      <StaffLoginHistory users={users} />
       <RolePermissions />
 
       <Modal open={modal === 'add' || modal === 'edit'} onClose={() => !saving && setModal(null)} title={modal === 'add' ? 'Add Staff' : 'Edit Staff'} width="max-w-2xl">
@@ -334,9 +336,11 @@ function Credential({ label, value, mono }: { label: string; value: string; mono
 function RolePermissions() {
   const rows = [
     ['Operational cargo, customers, QR, packing, tracking, payments', true, true, true],
+    ['Change any shipment status and Edit Shipment (with a reason, kept in Change History)', true, true, true],
     ['Expenses, reports and invoice/rate-aware management', true, true, false],
     ['Shipping rates, exchange rates and sensitive settings', true, true, false],
     ['Staff creation, roles, password reset and account status', true, false, false],
+    ['Login History (when each user logged in and out)', true, false, false],
   ] as const
   return <section className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="border-b border-slate-100 bg-slate-50 px-4 py-3"><h2 className="text-sm font-bold text-slate-800">Role Permissions</h2><p className="mt-0.5 text-xs text-slate-500">Permissions remain tied to the existing server-enforced roles.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-xs"><thead><tr className="border-b border-slate-100 text-slate-500"><th className="px-4 py-3 text-left">Capability</th><th className="px-3 py-3">Admin</th><th className="px-3 py-3">Manager</th><th className="px-3 py-3">Operations Staff</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map(([label, admin, manager, staff]) => <tr key={label}><td className="px-4 py-3 text-slate-700">{label}</td>{[admin, manager, staff].map((allowed, index) => <td key={index} className={`px-3 py-3 text-center font-bold ${allowed ? 'text-emerald-600' : 'text-slate-300'}`}>{allowed ? '✓' : '—'}</td>)}</tr>)}</tbody></table></div></section>
 }

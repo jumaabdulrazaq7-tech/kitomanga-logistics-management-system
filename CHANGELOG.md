@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Brought over from the TWIGA app (2026-12-14 changes)
+- **Every staff member can update status and edit shipments.** Skipping or
+  going back a stage, and every edit, still needs a reason. An Admin can take
+  Edit Shipment away from one person by removing "Edit shipments" from their
+  custom permissions. Migration `20261216180000_all_staff_edit_shipments.sql`
+  lifts the role checks in `transition_shipment_status` and
+  `correct_shipment_invoice`, lets staff read `shipment_invoice_corrections`,
+  and lets the edit RPC (only) replace the invoice journal for staff.
+- **Change History** panel on Shipment Detail: who changed the status, put it
+  on hold, cancelled or edited the shipment, when, the reason, and each
+  field's old and new value.
+- **Login History** under Staff Management (Admins only): login time, logout
+  time, duration and device for every staff member. Migration
+  `20261216181000_staff_login_logout_history.sql` adds `staff_login_events`
+  and `record_staff_session_event()`. Closing the app without pressing Log out
+  records no logout time.
+- **Customer Reviews** screen. Migration `20261216182000_customer_reviews.sql`
+  adds `customer_reviews`, `submit_customer_review` (website, always pending,
+  spam limits), `get_public_reviews` (approved only, safe fields) and
+  `moderate_customer_review` (Admin/Manager). The website form that calls
+  `submit_customer_review` is a separate change on the website.
+- Tests: `pnpm test:db:login-history`, `pnpm test:db:reviews`, new unit tests
+  and three new e2e checks.
+
 ### Per-piece prices in USD, AED (Dirham) or TZS
 - The price per piece now has a currency choice. It is converted to USD with
   the shipment's exchange rate; when it is in the invoice currency it is billed
