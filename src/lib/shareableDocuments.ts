@@ -1,6 +1,6 @@
 import type { StatementShipmentRow } from './pdf'
 import type { CargoExtraCharge, CompanySettings, Customer, PackingAllocation, PackingBox, PackingList, PaymentRecord, Shipment } from '../types'
-import { generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
+import { pdfForUrl, releasePdfUrl, generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
 import { blobFromObjectUrl } from './documentShare'
 import type { ShareableDocument } from './documentShare'
 import { SHARE_DOCUMENT_LABELS, shareFileName } from './documentShareText'
@@ -8,7 +8,12 @@ import type { ShareDocumentType } from './documentShareText'
 
 async function fromViewUrl(make: () => Promise<string>): Promise<Blob> {
   const url = await make()
-  try { return await blobFromObjectUrl(url) } finally { URL.revokeObjectURL(url) }
+  try {
+    const known = pdfForUrl(url)
+    return known ?? await blobFromObjectUrl(url)
+  } finally {
+    releasePdfUrl(url)
+  }
 }
 
 function base(type: ShareDocumentType, number: string, customer: Customer | undefined, shipment?: Shipment) {

@@ -47,6 +47,11 @@ let pageRef
 
 async function newPage(viewport) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 })
+  // The installed Windows app's web view refuses fetch() on blob: URLs ("Failed to fetch"); behave the same here.
+  await context.addInitScript(() => {
+    const realFetch = window.fetch.bind(window)
+    window.fetch = (input, init) => String(input instanceof Request ? input.url : input).startsWith('blob:') ? Promise.reject(new TypeError('Failed to fetch')) : realFetch(input, init)
+  })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
   page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()) })

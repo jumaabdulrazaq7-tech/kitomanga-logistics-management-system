@@ -120,8 +120,29 @@ export function companyContactLines(settings: CompanySettings): string[] {
   ].filter(Boolean)
 }
 
+/**
+ * PDFs made for viewing, by their blob: URL. Sharing, joining and downloading
+ * read the bytes from here instead of fetch(blobUrl): the installed Windows
+ * app's web view refuses fetch() on blob: URLs ("Failed to fetch").
+ */
+const viewedPdfs = new Map<string, Blob>()
+
 function blobUrl(doc: jsPDF): string {
-  return doc.output('bloburl') as unknown as string
+  const blob = doc.output('blob')
+  const url = URL.createObjectURL(blob)
+  viewedPdfs.set(url, blob)
+  return url
+}
+
+/** The PDF behind a blob: URL made by this module, if it is still known. */
+export function pdfForUrl(url: string): Blob | undefined {
+  return viewedPdfs.get(url)
+}
+
+/** Frees a blob: URL made by this module. */
+export function releasePdfUrl(url: string): void {
+  viewedPdfs.delete(url)
+  URL.revokeObjectURL(url)
 }
 
 // ─── Document layout kit ──────────────────────────────────────────────────────
