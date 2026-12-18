@@ -1,29 +1,31 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAppStore } from '../store/useAppStore'
 import { useAuthStore } from '../store/useAuthStore'
 import { hasPermission } from '../lib/permissions'
 import { customerAccountSummary, isCountedPayment, isCustomerPayment } from '../lib/customerAccount'
 import { generateCustomerStatementPDF, type StatementShipmentRow } from '../lib/pdf'
-import { grnDocument, invoiceDocument, labelDocument, packingListDocument, paymentReceiptDocument, statementDocument } from '../lib/shareableDocuments'
+import { combinedInvoiceDocument, grnDocument, invoiceDocument, labelDocument, packingListDocument, paymentReceiptDocument, statementDocument } from '../lib/shareableDocuments'
 import type { ShareableDocument } from '../lib/documentShare'
 import { buildDocuments, canShareFiles, downloadBlob, mergePdfs, shareFiles } from '../lib/documentBundle'
 import { bundleFileName } from '../lib/documentShareText'
 import { businessToday } from '../lib/businessDate'
 import { statementWhatsappMessage, whatsappLink } from '../lib/whatsapp'
 import { CARGO_EXTRA_CHARGE_LABELS, formatAmount } from '../types'
-import type { Currency, Customer, PaymentRecord } from '../types'
+import type { CombinedInvoice, Currency, Customer, PaymentRecord } from '../types'
 import { PaymentBadge, StatusBadge } from '../components/StatusBadge'
 import PDFViewer from '../components/PDFViewer'
 import ShareDocumentDialog, { ShareIcon } from '../components/ShareDocumentDialog'
 import BulkShareDialog from '../components/BulkShareDialog'
 import CustomerPaymentModal from '../components/CustomerPaymentModal'
+import CombinedInvoiceModal from '../components/CombinedInvoiceModal'
+import Modal from '../components/Modal'
 import type { Screen } from '../App'
 
 interface Props { customerId: string; onNavigate: (s: Screen, id?: string) => void }
 
-type Tab = 'shipments' | 'payments' | 'documents' | 'charges'
-type DocKind = 'statement' | 'invoice' | 'grn' | 'receipt' | 'label' | 'packing-list'
+type Tab = 'shipments' | 'combined' | 'payments' | 'documents' | 'charges'
+type DocKind = 'statement' | 'combined-invoice' | 'invoice' | 'grn' | 'receipt' | 'label' | 'packing-list'
 
 interface DocRow {
   key: string
@@ -35,11 +37,12 @@ interface DocRow {
   shipmentId?: string
   paymentId?: string
   packingListId?: string
+  combinedInvoiceId?: string
 }
 
-const DOC_LABELS: Record<DocKind, string> = { statement: 'Statement', invoice: 'Invoice', grn: 'GRN', receipt: 'Receipt', label: 'Shipping Label', 'packing-list': 'Packing List' }
+const DOC_LABELS: Record<DocKind, string> = { statement: 'Statement', 'combined-invoice': 'Combined Invoice', invoice: 'Invoice', grn: 'GRN', receipt: 'Receipt', label: 'Shipping Label', 'packing-list': 'Packing List' }
 const DOC_FILTERS: Array<{ kind: DocKind | 'all'; label: string }> = [
-  { kind: 'all', label: 'All' }, { kind: 'invoice', label: 'Invoices' }, { kind: 'receipt', label: 'Receipts' }, { kind: 'grn', label: 'GRNs' },
+  { kind: 'all', label: 'All' }, { kind: 'combined-invoice', label: 'Combined' }, { kind: 'invoice', label: 'Invoices' }, { kind: 'receipt', label: 'Receipts' }, { kind: 'grn', label: 'GRNs' },
   { kind: 'label', label: 'Labels' }, { kind: 'statement', label: 'Statement' }, { kind: 'packing-list', label: 'Packing Lists' },
 ]
 /** Packing lists show other customers' cargo, so they are never sent to a customer. */
@@ -47,6 +50,7 @@ const sendable = (kind: DocKind) => kind !== 'packing-list'
 const MAX_BULK = 40
 const DOC_COLORS: Record<DocKind, string> = {
   statement: 'bg-slate-200 text-slate-700',
+  'combined-invoice': 'bg-rose-100 text-rose-700',
   grn: 'bg-sky-100 text-sky-700',
   invoice: 'bg-navy-100 text-navy-700',
   receipt: 'bg-emerald-100 text-emerald-700',
@@ -72,12 +76,22 @@ export default function CustomerProfile({ customerId, onNavigate }: Props) {
 }
 
 function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; onNavigate: Props['onNavigate'] }) {
-  const { shipments, payments, extraCharges, packingLists, packingBoxes, packingAllocations, customers, settings, getPaymentsForShipment, getExtraChargesForShipment } = useAppStore()
+  const { shipments, payments, extraCharges, packingLists, packingBoxes, packingAllocations, customers, settings, getPaymentsForShipment, getExtraChargesForShipment, combinedInvoices: allCombinedInvoices, loadCombinedInvoices, cancelCombinedInvoice } = useAppStore()
   const currentUser = useAuthStore(s => s.currentUser)
   const can = (code: Parameters<typeof hasPermission>[1]) => hasPermission(currentUser?.role, code, currentUser?.permissionsMode, currentUser?.permissions)
   const canSeePayments = can('payments.view')
   const canRecordPayments = can('payments.create')
   const [payOpen, setPayOpen] = useState(false)
+  const [combineOpen, setCombineOpen] = useState(false)
+  const [payInvoice, setPayInvoice] = useState<CombinedInvoice | null>(null)
+  const [cancelInvoice, setCancelInvoice] = useState<CombinedInvoice | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelling, setCancelling] = useState(false)
+
+  useEffect(() => {
+    if (!canSeePayments) return
+    loadCombinedInvoices(customer.id).catch(error => console.error('[CustomerProfile] combined invoices could not be loaded:', error))
+  }, [customer.id, canSeePayments, loadCombinedInvoices])
 
   const [tab, setTab] = useState<Tab>('shipments')
   const [loadingDoc, setLoadingDoc] = useState<string | null>(null)
@@ -93,6 +107,18 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   const summary = useMemo(() => customerAccountSummary(customer.id, shipments, payments, extraCharges), [customer.id, shipments, payments, extraCharges])
   const shipmentIds = useMemo(() => new Set(summary.rows.map(row => row.shipment.id)), [summary.rows])
   const shipmentById = useMemo(() => new Map(summary.rows.map(row => [row.shipment.id, row.shipment])), [summary.rows])
+
+  const combinedInvoices = useMemo(() => allCombinedInvoices
+    .filter(invoice => invoice.customerId === customer.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [allCombinedInvoices, customer.id])
+  /** What is still owed today on each combined invoice (its shipments' current balances). */
+  const combinedOwed = useMemo(() => new Map(combinedInvoices.map(invoice => {
+    const onInvoice = new Set(invoice.shipmentIds)
+    const owedNow = summary.rows
+      .filter(row => onInvoice.has(row.shipment.id) && !row.voided && row.financial.balance > 0.005)
+      .reduce((sum, row) => sum + row.financial.balance, 0)
+    return [invoice.id, Math.round(owedNow * 100) / 100]
+  })), [combinedInvoices, summary.rows])
 
   const customerPayments = useMemo(() => payments
     .filter(payment => isCustomerPayment(payment, shipmentIds))
@@ -117,6 +143,12 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
         rows.push({ key: `rct-${payment.id}`, kind: 'receipt', number: payment.receiptNumber, detail: `${shipmentById.get(payment.shipmentId)?.trackingNumber ?? ''} · ${payment.method}`, date: payment.date, amount: formatAmount(payment.amount, payment.currency), shipmentId: payment.shipmentId, paymentId: payment.id })
       }
     }
+    if (canSeePayments) {
+      for (const invoice of combinedInvoices) {
+        const state = invoice.status === 'ACTIVE' ? `${invoice.lines.length} shipments` : invoice.status
+        rows.push({ key: `cinv-${invoice.id}`, kind: 'combined-invoice', number: invoice.invoiceNumber, detail: `Combined invoice · ${state}`, date: invoice.createdAt, amount: formatAmount(invoice.totalDue, invoice.currency), combinedInvoiceId: invoice.id })
+      }
+    }
     for (const list of customerPackingLists) {
       const own = list.shipmentIds.filter(id => shipmentIds.has(id)).length
       rows.push({ key: `pl-${list.id}`, kind: 'packing-list', number: list.listId, detail: `${list.status} · ${own} of ${list.shipmentIds.length} shipments are this customer's`, date: list.createdAt, packingListId: list.id })
@@ -125,7 +157,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     // The account statement is always today's, so it sits at the top.
     if (canSeePayments && summary.rows.length) rows.unshift({ key: `stm-${customer.id}`, kind: 'statement', number: customer.customerCode || customer.name, detail: 'Account statement as of today: invoiced, paid and owed', date: businessToday() })
     return rows
-  }, [summary.rows, customerPayments, customerPackingLists, shipmentById, shipmentIds, canSeePayments, customer.id, customer.customerCode, customer.name])
+  }, [summary.rows, customerPayments, customerPackingLists, combinedInvoices, shipmentById, shipmentIds, canSeePayments, customer.id, customer.customerCode, customer.name])
 
   const visibleDocuments = useMemo(() => docFilter === 'all' ? documents : documents.filter(doc => doc.kind === docFilter), [documents, docFilter])
   const docCounts = useMemo(() => documents.reduce<Record<string, number>>((counts, doc) => ({ ...counts, [doc.kind]: (counts[doc.kind] ?? 0) + 1 }), { all: documents.length }), [documents])
@@ -162,6 +194,10 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   function shareableFor(doc: DocRow): ShareableDocument | null {
     const shipment = doc.shipmentId ? shipmentById.get(doc.shipmentId) : undefined
     if (doc.kind === 'statement') return statementDocument(customer, statementRows, customerPayments, settings, doc.date)
+    if (doc.kind === 'combined-invoice') {
+      const invoice = combinedInvoices.find(candidate => candidate.id === doc.combinedInvoiceId)
+      return invoice ? combinedInvoiceDocument(invoice, customer, settings) : null
+    }
     if (doc.kind === 'invoice' && shipment) return invoiceDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
     if (doc.kind === 'grn' && shipment) return grnDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
     if (doc.kind === 'label' && shipment) return labelDocument(shipment, customer, settings)
@@ -187,8 +223,8 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     setViewer(null)
   }
 
-  async function openDoc(doc: DocRow) {
-    const shareable = shareableFor(doc)
+  async function openDoc(doc: DocRow, freshInvoice?: CombinedInvoice) {
+    const shareable = freshInvoice ? combinedInvoiceDocument(freshInvoice, customer, settings) : shareableFor(doc)
     if (!shareable) { toast.error('This document is no longer available.'); return }
     setLoadingDoc(doc.key)
     try {
@@ -210,6 +246,26 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
       toast.error('Failed to generate document')
     } finally {
       setLoadingDoc(null)
+    }
+  }
+
+  function combinedDocRow(invoice: CombinedInvoice): DocRow {
+    return { key: `cinv-${invoice.id}`, kind: 'combined-invoice', number: invoice.invoiceNumber, detail: '', date: invoice.createdAt, combinedInvoiceId: invoice.id }
+  }
+
+  async function confirmCancelInvoice() {
+    if (!cancelInvoice || cancelling) return
+    if (!cancelReason.trim()) { toast.error('Give a reason for cancelling.'); return }
+    setCancelling(true)
+    try {
+      await cancelCombinedInvoice(cancelInvoice.id, cancelReason.trim())
+      toast.success(`${cancelInvoice.invoiceNumber} cancelled. The shipment invoices are unchanged.`)
+      setCancelInvoice(null)
+      setCancelReason('')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The combined invoice could not be cancelled.')
+    } finally {
+      setCancelling(false)
     }
   }
 
@@ -322,6 +378,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
 
   const tabs: Array<{ key: Tab; label: string; count: number; show: boolean }> = [
     { key: 'shipments', label: 'Shipments', count: summary.shipmentCount, show: true },
+    { key: 'combined', label: 'Combined Invoices', count: combinedInvoices.length, show: canSeePayments },
     { key: 'payments', label: 'Payments', count: customerPayments.length, show: canSeePayments },
     { key: 'documents', label: 'Documents', count: documents.length, show: true },
     { key: 'charges', label: 'Extra Charges', count: customerCharges.length, show: true },
@@ -356,6 +413,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
             {canSeePayments && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {canRecordPayments && totalOutstanding.length > 0 && <button type="button" onClick={() => setPayOpen(true)} className="inline-flex min-h-10 items-center rounded-lg bg-cargo-500 px-3 text-xs font-semibold text-white hover:opacity-90" data-testid="pay-customer-balance">Pay full balance</button>}
+                {canRecordPayments && summary.unpaidShipmentCount > 0 && <button type="button" onClick={() => setCombineOpen(true)} className="inline-flex min-h-10 items-center rounded-lg px-3 text-xs font-semibold text-white hover:opacity-90" style={{ backgroundColor: 'var(--kml-navy)' }} data-testid="combine-invoices">Combine invoices</button>}
                 <button type="button" onClick={openStatement} disabled={loadingDoc === 'statement'} className="secondary-button min-h-10 text-xs">{loadingDoc === 'statement' ? 'Preparing…' : 'Statement (PDF)'}</button>
                 {balanceWhatsapp && <a href={balanceWhatsapp} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center rounded-lg border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Send balance on WhatsApp</a>}
               </div>
@@ -429,6 +487,49 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
                 </button>
               </li>
             ))}
+          </ul>
+        )}
+
+        {tab === 'combined' && canSeePayments && (
+          <ul className="divide-y divide-slate-100" data-testid="combined-invoices">
+            {!combinedInvoices.length && (
+              <Empty>
+                No combined invoices yet.
+                {canRecordPayments && summary.unpaidShipmentCount > 0 && <span className="mt-1 block">Use “Combine invoices” to give the customer one invoice for everything they owe.</span>}
+              </Empty>
+            )}
+            {combinedInvoices.map(invoice => {
+              const owedNow = combinedOwed.get(invoice.id) ?? 0
+              const active = invoice.status === 'ACTIVE'
+              const row = combinedDocRow(invoice)
+              return (
+                <li key={invoice.id} className={`flex flex-wrap items-center gap-3 px-4 py-3.5 ${active ? '' : 'opacity-60'}`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-navy-700">{invoice.invoiceNumber}</span>
+                      {!active && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600" title={invoice.cancelReason}>{invoice.status}</span>}
+                      {active && owedNow <= 0.005 && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">PAID</span>}
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-slate-500">{invoice.lines.map(line => line.trackingNumber).join(', ')}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-400">
+                      {invoice.issueDate}{invoice.dueDate ? ` · due ${invoice.dueDate}` : ''} · {invoice.lines.length} shipment{invoice.lines.length === 1 ? '' : 's'} · by {invoice.createdBy}
+                      {invoice.status === 'CANCELLED' && invoice.cancelReason ? ` · ${invoice.cancelReason}` : ''}
+                    </div>
+                  </div>
+                  <div className="text-right text-xs">
+                    <div className="font-semibold tabular text-slate-800">{formatAmount(invoice.totalDue, invoice.currency)}</div>
+                    {active && <div className={`tabular ${owedNow > 0.005 ? 'text-red-600' : 'text-emerald-600'}`}>{owedNow > 0.005 ? `Still owed ${formatAmount(owedNow, invoice.currency)}` : 'Fully paid'}</div>}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-1">
+                    <button onClick={() => openDoc(row)} disabled={loadingDoc === row.key} className="secondary-button min-h-11 px-3 text-xs">{loadingDoc === row.key ? 'Opening…' : 'View'}</button>
+                    <button onClick={() => downloadDoc(row)} disabled={loadingDoc === `dl-${row.key}`} className="secondary-button min-h-11 px-2.5 text-xs" title="Download PDF" aria-label={`Download ${invoice.invoiceNumber}`}><DownloadIcon /></button>
+                    <button onClick={() => { const shareable = shareableFor(row); if (shareable) setShareOne(shareable) }} className="secondary-button min-h-11 px-2.5 text-xs" title="Share by WhatsApp or email" aria-label={`Share ${invoice.invoiceNumber}`}><ShareIcon /></button>
+                    {active && canRecordPayments && owedNow > 0.005 && <button onClick={() => setPayInvoice(invoice)} className="min-h-11 rounded-lg bg-cargo-500 px-3 text-xs font-semibold text-white hover:opacity-90">Pay</button>}
+                    {active && canRecordPayments && <button onClick={() => { setCancelReason(''); setCancelInvoice(invoice) }} className="min-h-11 rounded-lg px-2.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-red-600">Cancel</button>}
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         )}
 
@@ -522,6 +623,24 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
       </section>
 
       {canRecordPayments && <CustomerPaymentModal open={payOpen} onClose={() => setPayOpen(false)} customer={customer} rows={summary.rows} onShowPdf={showPdf} />}
+      {canRecordPayments && payInvoice && <CustomerPaymentModal key={payInvoice.id} open onClose={() => setPayInvoice(null)} customer={customer} rows={summary.rows} onShowPdf={showPdf} combinedInvoice={payInvoice} />}
+      {canRecordPayments && <CombinedInvoiceModal open={combineOpen} onClose={() => setCombineOpen(false)} customer={customer} rows={summary.rows}
+        onCreated={invoice => { setTab('combined'); void openDoc(combinedDocRow(invoice), invoice) }} />}
+      {cancelInvoice && (
+        <Modal open onClose={() => { if (!cancelling) setCancelInvoice(null) }} title={`Cancel ${cancelInvoice.invoiceNumber}`} width="max-w-md">
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">The combined invoice is marked cancelled. The shipment invoices and any payments stay exactly as they are.</p>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-500">Reason</label>
+              <input value={cancelReason} onChange={event => setCancelReason(event.target.value)} className="form-input" placeholder="e.g. Customer asked for separate invoices" aria-label="Reason for cancelling" />
+            </div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <button type="button" onClick={() => setCancelInvoice(null)} disabled={cancelling} className="secondary-button min-h-11 flex-1">Keep it</button>
+              <button type="button" onClick={() => void confirmCancelInvoice()} disabled={cancelling || !cancelReason.trim()} className="min-h-11 flex-1 rounded-lg bg-red-600 text-sm font-semibold text-white disabled:opacity-50">{cancelling ? 'Cancelling…' : 'Cancel invoice'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {viewer && <PDFViewer url={viewer.url} title={viewer.title} onClose={closeViewer} onDownload={viewer.download} />}
       {shareOne && <ShareDocumentDialog open documents={[shareOne]} onClose={() => setShareOne(null)} />}
       {bulkShare && <BulkShareDialog open documents={bulkShare} customerName={customer.name || displayName} phone={customer.phone} email={customer.email} onClose={() => setBulkShare(null)} />}

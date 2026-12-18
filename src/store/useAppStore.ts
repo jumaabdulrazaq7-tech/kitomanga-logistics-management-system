@@ -7,9 +7,10 @@ import type {
   InventoryFilters, InventoryRow, InventoryItemDetail, InventoryLocationSummary,
   CargoExtraCharge, CargoExtraChargeInput, CreatePaymentInput, PaymentReceiptFile,
   CreateCustomerPaymentInput, CustomerPaymentAllocation, CustomerPaymentResult,
+  CombinedInvoice, CreateCombinedInvoiceInput, CreateCombinedInvoicePaymentInput,
 } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
-import { customerPaymentErrorMessage, paymentErrorMessage, statusErrorMessage, extraChargeErrorMessage, shipmentCreateErrorMessage } from '../lib/domainErrors'
+import { combinedInvoiceErrorMessage, customerPaymentErrorMessage, paymentErrorMessage, statusErrorMessage, extraChargeErrorMessage, shipmentCreateErrorMessage } from '../lib/domainErrors'
 import {
   generateId, todayDate,
 } from '../lib/autoNumber'
@@ -303,6 +304,47 @@ const EXPENSE_ACCOUNT_CODES: Record<string, string> = {
   'Other': '5200',
 }
 
+function mapCombinedInvoice(r: any): CombinedInvoice {
+  const lines: any[] = Array.isArray(r.lines) ? r.lines : []
+  return {
+    id: r.id, invoiceNumber: r.invoice_number, customerId: r.customer_id, currency: r.currency,
+    issueDate: String(r.issue_date).slice(0, 10), dueDate: r.due_date ? String(r.due_date).slice(0, 10) : undefined,
+    note: r.note ?? undefined, shipmentIds: r.shipment_ids ?? [],
+    lines: lines.map(line => ({
+      shipmentId: line.shipmentId, trackingNumber: line.trackingNumber, invoiceNumber: line.invoiceNumber ?? undefined,
+      date: String(line.date ?? ''), description: line.description ?? '', route: line.route ?? '', shipmentType: line.shipmentType ?? '',
+      weightKg: Number(line.weightKg ?? 0), volumeCbm: Number(line.volumeCbm ?? 0), pieces: Number(line.pieces ?? 0),
+      invoiced: Number(line.invoiced ?? 0), paid: Number(line.paid ?? 0), balance: Number(line.balance ?? 0),
+    })),
+    totalInvoiced: Number(r.total_invoiced), totalPaid: Number(r.total_paid), totalDue: Number(r.total_due),
+    status: r.status, replacedBy: r.replaced_by ?? undefined,
+    cancelledAt: r.cancelled_at ?? undefined, cancelledBy: r.cancelled_by ?? undefined, cancelReason: r.cancel_reason ?? undefined,
+    createdBy: r.created_by, createdAt: String(r.created_at),
+  }
+}
+
+/** Maps a record_customer_payment / record_combined_invoice_payment result. */
+function mapCustomerPaymentResult(result: any): CustomerPaymentResult {
+  if (!Array.isArray(result?.allocations) || !result.allocations.length) {
+    throw new Error('Payment confirmation failed because the saved rows were not returned.')
+  }
+  const allocations: CustomerPaymentAllocation[] = result.allocations.map((row: any) => ({
+    shipmentId: row.shipmentId,
+    trackingNumber: row.trackingNumber,
+    invoiceNumber: row.invoiceNumber ?? undefined,
+    balanceBefore: Number(row.balanceBefore),
+    amount: Number(row.amount),
+    payment: mapPayment(row.payment),
+  }))
+  return {
+    currency: result.currency,
+    amount: Number(result.amount),
+    outstandingBefore: Number(result.outstandingBefore),
+    outstandingAfter: Number(result.outstandingAfter),
+    allocations,
+  }
+}
+
 // --- store interface -------------------------------------------------------
 interface AppState {
   dataLoaded: boolean
@@ -348,6 +390,16 @@ interface AppState {
   /** Pays a customer's balance in one currency across several invoices (oldest first), all or nothing. */
   addCustomerPayment: (data: CreateCustomerPaymentInput) => Promise<CustomerPaymentResult>
   deletePayment: (id: string) => Promise<void>
+  /** Combined invoices of one customer, newest first (read when their profile opens). */
+  combinedInvoices: CombinedInvoice[]
+  loadCombinedInvoices: (customerId: string) => Promise<void>
+  /** Merges a customer's unpaid shipment invoices in one currency into one invoice. */
+  createCombinedInvoice: (data: CreateCombinedInvoiceInput) => Promise<CombinedInvoice>
+  cancelCombinedInvoice: (id: string, reason: string) => Promise<CombinedInvoice>
+  /** Pays a combined invoice: the amount is spread over its shipments, oldest first. */
+  payCombinedInvoice: (data: CreateCombinedInvoicePaymentInput) => Promise<CustomerPaymentResult>
+  /** Puts the payments and new shipment balances from a multi-invoice payment into the store. */
+  applyCustomerPaymentResult: (raw: any) => void
   /** Uploads a JPG/PNG/PDF proof of payment and links it to the payment. */
   attachPaymentReceipt: (paymentId: string, file: File) => Promise<PaymentReceiptFile>
   /** Admin only: unlinks a payment's receipt. */
@@ -403,6 +455,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   packingBoxes: [],
   packingAllocations: [],
   payments: [],
+  combinedInvoices: [],
   extraCharges: [],
   expenses: [],
   settings: DEFAULT_SETTINGS,
@@ -784,38 +837,87 @@ export const useAppStore = create<AppState>()((set, get) => ({
         p_receiving_account_code: data.method === 'Cash' ? '1000' : '1010',
       })
       if (response.error) throw response.error
-      const result: any = unwrapRpcRow(response.data)
-      if (!Array.isArray(result?.allocations) || !result.allocations.length) {
-        throw new Error('Payment confirmation failed because the saved rows were not returned.')
-      }
-      const rows: any[] = result.allocations
-      const allocations: CustomerPaymentAllocation[] = rows.map(row => ({
-        shipmentId: row.shipmentId,
-        trackingNumber: row.trackingNumber,
-        invoiceNumber: row.invoiceNumber ?? undefined,
-        balanceBefore: Number(row.balanceBefore),
-        amount: Number(row.amount),
-        payment: mapPayment(row.payment),
-      }))
-      const confirmed = new Map(rows.map(row => [row.shipmentId as string, row]))
-      const newIds = new Set(allocations.map(row => row.payment.id))
-      set(s => ({
-        payments: [...allocations.map(row => row.payment), ...s.payments.filter(existing => !newIds.has(existing.id))],
-        shipments: s.shipments.map(sh => {
-          const row = confirmed.get(sh.id)
-          return row ? { ...sh, amountPaid: Number(row.shipmentAmountPaid), updatedAt: row.shipmentUpdatedAt ?? sh.updatedAt } : sh
-        }),
-      }))
-      return {
-        currency: result.currency,
-        amount: Number(result.amount),
-        outstandingBefore: Number(result.outstandingBefore),
-        outstandingAfter: Number(result.outstandingAfter),
-        allocations,
-      }
+      const raw: any = unwrapRpcRow(response.data)
+      const result = mapCustomerPaymentResult(raw)
+      get().applyCustomerPaymentResult(raw)
+      return result
     } catch (error) {
       console.error('[useAppStore] record customer payment failed:', error)
       throw new Error(customerPaymentErrorMessage(error))
+    }
+  },
+  applyCustomerPaymentResult: (raw: any) => {
+    const rows: any[] = raw.allocations
+    const confirmed = new Map(rows.map(row => [row.shipmentId as string, row]))
+    const saved = rows.map(row => mapPayment(row.payment))
+    const newIds = new Set(saved.map(payment => payment.id))
+    set(s => ({
+      payments: [...saved, ...s.payments.filter(existing => !newIds.has(existing.id))],
+      shipments: s.shipments.map(sh => {
+        const row = confirmed.get(sh.id)
+        return row ? { ...sh, amountPaid: Number(row.shipmentAmountPaid), updatedAt: row.shipmentUpdatedAt ?? sh.updatedAt } : sh
+      }),
+    }))
+  },
+  loadCombinedInvoices: async (customerId) => {
+    const rows = throwIfError(await supabase.from('combined_invoices').select('*').eq('customer_id', customerId).order('created_at', { ascending: false }))
+    const loaded = (rows ?? []).map(mapCombinedInvoice)
+    set(s => ({ combinedInvoices: [...loaded, ...s.combinedInvoices.filter(invoice => invoice.customerId !== customerId)] }))
+  },
+  createCombinedInvoice: async (data) => {
+    try {
+      const response = await supabase.rpc('create_combined_invoice', {
+        p_customer_id: data.customerId,
+        p_currency: data.currency,
+        p_shipment_ids: data.shipmentIds.length ? data.shipmentIds : null,
+        p_issue_date: data.issueDate,
+        p_due_date: data.dueDate || null,
+        p_note: data.note ?? null,
+        p_idempotency_key: data.idempotencyKey,
+      })
+      if (response.error) throw response.error
+      const invoice = mapCombinedInvoice(unwrapRpcRow(response.data))
+      // Older combined invoices covering the same shipments are now REPLACED on the server.
+      await get().loadCombinedInvoices(data.customerId).catch(() => {
+        set(s => ({ combinedInvoices: [invoice, ...s.combinedInvoices.filter(existing => existing.id !== invoice.id)] }))
+      })
+      return invoice
+    } catch (error) {
+      console.error('[useAppStore] create combined invoice failed:', error)
+      throw new Error(combinedInvoiceErrorMessage(error))
+    }
+  },
+  cancelCombinedInvoice: async (id, reason) => {
+    try {
+      const response = await supabase.rpc('cancel_combined_invoice', { p_combined_invoice_id: id, p_reason: reason })
+      if (response.error) throw response.error
+      const invoice = mapCombinedInvoice(unwrapRpcRow(response.data))
+      set(s => ({ combinedInvoices: s.combinedInvoices.map(existing => existing.id === id ? invoice : existing) }))
+      return invoice
+    } catch (error) {
+      console.error('[useAppStore] cancel combined invoice failed:', error)
+      throw new Error(combinedInvoiceErrorMessage(error))
+    }
+  },
+  payCombinedInvoice: async (data) => {
+    try {
+      const response = await supabase.rpc('record_combined_invoice_payment', {
+        p_combined_invoice_id: data.combinedInvoiceId,
+        p_amount: data.amount,
+        p_method: data.method,
+        p_payment_date: data.date,
+        p_note: data.note ?? null,
+        p_idempotency_key: data.idempotencyKey,
+        p_receiving_account_code: data.method === 'Cash' ? '1000' : '1010',
+      })
+      if (response.error) throw response.error
+      const raw: any = unwrapRpcRow(response.data)
+      const result = mapCustomerPaymentResult(raw)
+      get().applyCustomerPaymentResult(raw)
+      return result
+    } catch (error) {
+      console.error('[useAppStore] pay combined invoice failed:', error)
+      throw new Error(combinedInvoiceErrorMessage(error))
     }
   },
   attachPaymentReceipt: async (paymentId, file) => {

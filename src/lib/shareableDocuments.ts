@@ -1,6 +1,6 @@
 import type { StatementShipmentRow } from './pdf'
-import type { CargoExtraCharge, CompanySettings, Customer, PackingAllocation, PackingBox, PackingList, PaymentRecord, Shipment } from '../types'
-import { pdfForUrl, releasePdfUrl, generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
+import type { CargoExtraCharge, CombinedInvoice, CompanySettings, Customer, PackingAllocation, PackingBox, PackingList, PaymentRecord, Shipment } from '../types'
+import { pdfForUrl, releasePdfUrl, generateCombinedInvoicePDF, generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
 import { blobFromObjectUrl } from './documentShare'
 import type { ShareableDocument } from './documentShare'
 import { SHARE_DOCUMENT_LABELS, shareFileName } from './documentShareText'
@@ -34,6 +34,12 @@ export function invoiceDocument(shipment: Shipment, customer: Customer | undefin
   const number = shipment.invoiceNumber || shipment.trackingNumber
   return { key: `inv-${shipment.id}`, ...base('INVOICE', number, customer, shipment), shipmentId: shipment.id,
     build: () => fromViewUrl(() => generateInvoicePDF(shipment, customer, payments, settings, charges, 'view')) }
+}
+
+/** A combined invoice is shared as an invoice (same document type for links and email). */
+export function combinedInvoiceDocument(invoice: CombinedInvoice, customer: Customer, settings: CompanySettings): ShareableDocument {
+  return { key: `cinv-${invoice.id}`, ...base('INVOICE', invoice.invoiceNumber, customer), title: `Combined Invoice — ${invoice.invoiceNumber}`,
+    build: () => fromViewUrl(() => generateCombinedInvoicePDF(invoice, customer, settings, 'view')) }
 }
 
 export function grnDocument(shipment: Shipment, customer: Customer | undefined, payments: PaymentRecord[], settings: CompanySettings, charges: CargoExtraCharge[]): ShareableDocument {

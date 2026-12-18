@@ -652,6 +652,56 @@ try {
     await page.getByText('Nothing owed').first().waitFor()
   })
 
+  await step('the customer profile combines several unpaid invoices into one invoice and pays it', async () => {
+    await backend.q("select set_config('request.jwt.claim.sub', $1, false)", [ADMIN_ID])
+    const [{ r: base }] = await backend.q("select row_to_json(s) r from public.shipments s where customer_id='cus-demo-1' order by created_at limit 1")
+    for (const [amount, description] of [[120, 'Third synthetic cargo'], [75, 'Fourth synthetic cargo']]) {
+      await backend.q('select public.create_shipment($1::uuid,$2::jsonb,$3::jsonb)', [crypto.randomUUID(), JSON.stringify({
+        status: 'RECEIVED', shipmentType: 'Air Cargo', cargoCategory: 'General Cargo', serviceType: 'Air Cargo',
+        customerId: 'cus-demo-1', origin: 'Dubai, UAE', destination: 'Tanzania', destinationCity: 'Dar es Salaam',
+        description, weightKg: amount / 10, volumeCbm: 0, pcs: 1, shippingRate: 'USD 10 / KG',
+        baseRate: amount, otherCharges: 0, discount: 0, totalAmount: amount, currency: 'USD',
+        customerNameSnapshot: 'Demo Customer One', customerPhoneSnapshot: base.customer_phone_snapshot ?? '', customerEmailSnapshot: '',
+        pricingUnit: 'KG', standardRateUsd: 10, appliedRateUsd: 10, rateOverridden: false,
+        baseCurrency: 'USD', baseAmountUsd: amount, selectedExchangeRate: 1, invoiceCurrency: 'USD', invoiceAmount: amount,
+        notes: '', createdBy: 'e2e@example.test',
+      }), JSON.stringify([{ itemNumber: 1, description: 'Carton', quantity: 1, unit: 'BOX', sortOrder: 0 }])])
+    }
+    await page.reload()
+    await nav('Customers')
+    await page.locator('main table').getByTitle('Open customer profile').filter({ hasText: 'Demo Customer One' }).first().click()
+    await page.getByTestId('combine-invoices').click()
+    const dialog = page.getByRole('dialog', { name: 'Combine invoices' })
+    const listed = dialog.getByTestId('combined-invoice-shipments').locator('li')
+    if (await listed.count() !== 2) throw new Error(`${await listed.count()} unpaid invoices listed`)
+    await dialog.getByLabel('Note on the invoice').fill('Please pay by bank transfer')
+    await page.waitForTimeout(300)
+    await shot(page, '20a-combine-invoices')
+    await dialog.getByRole('button', { name: /^Create invoice for/ }).click()
+    await page.getByText(/Combined Invoice — KML-INV-C-\d{8}-0001/).first().waitFor({ timeout: 20000 })
+    await page.waitForTimeout(2500)
+    await shot(page, '20b-combined-invoice-pdf')
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: 'Download', exact: true }).click()])
+    await download.saveAs(path.join(outDir, 'combined-invoice.pdf'))
+    if (fs.statSync(path.join(outDir, 'combined-invoice.pdf')).size < 2000) throw new Error('combined invoice PDF is unexpectedly small')
+    await page.getByRole('button', { name: 'Close' }).first().click()
+    const [saved] = await backend.q("select invoice_number, total_due, cardinality(shipment_ids) n from public.combined_invoices where customer_id='cus-demo-1'")
+    if (!saved || Number(saved.total_due) !== 195 || saved.n !== 2) throw new Error(`saved: ${JSON.stringify(saved)}`)
+    const list = page.getByTestId('combined-invoices')
+    await list.getByText(saved.invoice_number).waitFor()
+    await shot(page, '20c-combined-invoices-tab')
+    await list.getByRole('button', { name: 'Pay', exact: true }).click()
+    const pay = page.getByRole('dialog', { name: `Pay ${saved.invoice_number}` })
+    await pay.getByRole('button', { name: /^Record / }).click()
+    const result = page.getByTestId('customer-payment-result')
+    await result.waitFor({ timeout: 15000 })
+    if (((await result.innerText()).match(/KML-RCP-\d{8}-\d{4}/g) ?? []).length !== 2) throw new Error('expected two receipts')
+    await shot(page, '20d-combined-invoice-paid')
+    await result.getByRole('button', { name: 'Done' }).click()
+    await list.getByText('Fully paid').waitFor()
+    await page.getByText('Nothing owed').first().waitFor()
+  })
+
   await step('activity log lists who did what', async () => {
     await nav('Activity Log')
     await page.getByText(/by Demo Administrator|No activity found/).first().waitFor({ timeout: 15000 })
