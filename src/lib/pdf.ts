@@ -4,7 +4,7 @@ import autoTable from 'jspdf-autotable'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QRCodeSVG } from 'qrcode.react'
-import type { Shipment, PaymentRecord, PackingList, PackingBox, PackingAllocation, CompanySettings, Customer, CargoExtraCharge, Currency } from '../types'
+import type { Shipment, PaymentRecord, PackingList, PackingBox, PackingAllocation, CompanySettings, Customer, CargoExtraCharge, CombinedInvoice, Currency } from '../types'
 import { formatAmount, CARGO_EXTRA_CHARGE_LABELS, shipmentStatusLabel } from '../types'
 import defaultLogoUrl from '../imports/kitomanga-logo.png'
 import { allocationContexts, formatPackingQuantity } from './packing'
@@ -1205,4 +1205,84 @@ export async function generateCustomerStatementPDF(
   if (mode === 'view') return blobUrl(doc)
   doc.save(`statement-${customer.customerCode || customer.id}-${today}.pdf`)
   return ''
+}
+
+// ─── Combined Invoice ─────────────────────────────────────────────────────────
+
+/**
+ * One invoice for several of a customer's unpaid shipment invoices. The lines
+ * and totals are the snapshot saved when it was issued, so a reprint always
+ * matches what the customer received.
+ */
+export async function generateCombinedInvoicePDF(
+  invoice: CombinedInvoice,
+  customer: Customer,
+  settings: CompanySettings,
+  mode: 'download' | 'view' = 'view',
+): Promise<string> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const pageW = doc.internal.pageSize.getWidth()
+  const currency = invoice.currency
+  const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
+  let y = documentHeader(doc, settings, logo, 'INVOICE', invoice.invoiceNumber, [
+    shortDate(invoice.issueDate),
+    invoice.status === 'CANCELLED' ? 'CANCELLED' : invoice.status === 'REPLACED' ? 'REPLACED' : '',
+  ])
+
+  y = partyColumns(doc, MARGIN, y, pageW - MARGIN * 2, [
+    { heading: 'Invoiced to', lines: [
+      customer.company || customer.name,
+      customer.company && customer.name !== customer.company ? customer.name : '',
+      customer.phone, customer.email,
+      [customer.address, customer.city].map(part => part?.trim()).filter(Boolean).join(', '),
+    ] },
+    { heading: 'Combined invoice', lines: [
+      `Date: ${shortDate(invoice.issueDate)}`,
+      invoice.dueDate ? `Due: ${shortDate(invoice.dueDate)}` : '',
+      customer.customerCode ? `Customer No: ${customer.customerCode}` : '',
+      `${invoice.lines.length} shipment${invoice.lines.length === 1 ? '' : 's'} · ${currency}`,
+    ] },
+  ]) + 2
+
+  y = sectionTitle(doc, settings, y, 'Shipments on this invoice')
+  y = note(doc, y + 1.5, 'Each shipment keeps its own invoice number; this invoice brings together what is still owed on them.')
+  const rows: Cell[][] = invoice.lines.map((line, index) => [
+    String(index + 1),
+    shortDate(line.date),
+    `${line.trackingNumber}${line.invoiceNumber ? `\n${line.invoiceNumber}` : ''}`,
+    [line.description, [line.shipmentType, line.route].filter(Boolean).join(' · ')].filter(Boolean).join('\n'),
+    formatAmount(line.invoiced, currency),
+    formatAmount(line.paid, currency),
+    formatAmount(line.balance, currency),
+  ])
+  const totalIndex = rows.length
+  rows.push(
+    [{ content: 'TOTAL', colSpan: 4 }, formatAmount(invoice.totalInvoiced, currency), formatAmount(invoice.totalPaid, currency), formatAmount(invoice.totalDue, currency)],
+  )
+  y = documentTable(doc, y - 1,
+    ['NO.', 'DATE', 'SHIPMENT / INVOICE', 'CARGO', 'INVOICED', 'PAID', 'BALANCE'],
+    rows,
+    { rightAligned: [4, 5, 6], fontSize: 7.8, widths: { 0: 9, 1: 20, 2: 38, 4: 25, 5: 23, 6: 25 }, totalRows: [totalIndex] })
+
+  y = keyValueTable(doc, y, pageW - MARGIN * 2, [
+    ['AMOUNT DUE', formatAmount(invoice.totalDue, currency), 'total'],
+    ...(invoice.dueDate ? [['Please pay by', shortDate(invoice.dueDate)] as [string, string]] : []),
+  ])
+  if (invoice.note) y = note(doc, y, invoice.note, 8.5)
+  if (invoice.status === 'CANCELLED') {
+    y = ensureSpace(doc, y, 14)
+    stamp(doc, 'CANCELLED', BAD, pageW - MARGIN, y + 6)
+    y += 14
+  }
+
+  y = paymentInformation(doc, settings, y)
+  y = signatureLines(doc, y, ['Authorised signature & stamp', 'Customer signature'])
+  footerNotes(doc, y, [settings.invoiceFooter, settings.termsAndConditions])
+  pageFooters(doc, settings)
+
+  if (mode === 'download') {
+    doc.save(`invoice-${invoice.invoiceNumber}.pdf`)
+    return ''
+  }
+  return blobUrl(doc)
 }

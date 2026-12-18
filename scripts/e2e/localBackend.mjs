@@ -113,7 +113,9 @@ export async function createBackend() {
       const match = meta.find(m => Object.keys(args).every(k => (m.proargnames ?? []).includes(k))) ?? meta[0]
       if (!match) return { status: 404, body: { message: `function ${fn} not found` } }
       const names = Object.keys(args)
-      const values = names.map(n => { const v = args[n]; return v !== null && typeof v === 'object' ? JSON.stringify(v) : v })
+      // PostgREST turns a JSON array into a Postgres array for array parameters (e.g. text[]).
+      const isArrayParam = n => match.types[match.proargnames.indexOf(n)]?.endsWith('[]')
+      const values = names.map(n => { const v = args[n]; return Array.isArray(v) && isArrayParam(n) ? v : v !== null && typeof v === 'object' ? JSON.stringify(v) : v })
       const call = names.map((n, i) => `${ident(n)} => $${i + 1}::${match.types[match.proargnames.indexOf(n)]}`).join(', ')
       const rows = await asAdmin(() => q(`select * from public.${ident(fn)}(${call})`, values))
       const scalar = rows.length && Object.keys(rows[0]).length === 1 && Object.keys(rows[0])[0] === fn

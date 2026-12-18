@@ -154,6 +154,69 @@ export interface CustomerPaymentResult {
   allocations: CustomerPaymentAllocation[]
 }
 
+/** One shipment invoice on a combined invoice, as it stood when the combined invoice was issued. */
+export interface CombinedInvoiceLine {
+  shipmentId: string
+  trackingNumber: string
+  invoiceNumber?: string
+  date: string
+  description: string
+  route: string
+  shipmentType: string
+  weightKg: number
+  volumeCbm: number
+  pieces: number
+  invoiced: number
+  paid: number
+  balance: number
+}
+
+export type CombinedInvoiceStatus = 'ACTIVE' | 'REPLACED' | 'CANCELLED'
+
+/** One invoice for several of a customer's unpaid shipment invoices (number allocated by the database). */
+export interface CombinedInvoice {
+  id: string
+  invoiceNumber: string
+  customerId: string
+  currency: Currency
+  issueDate: string
+  dueDate?: string
+  note?: string
+  shipmentIds: string[]
+  lines: CombinedInvoiceLine[]
+  totalInvoiced: number
+  totalPaid: number
+  totalDue: number
+  status: CombinedInvoiceStatus
+  replacedBy?: string
+  cancelledAt?: string
+  cancelledBy?: string
+  cancelReason?: string
+  createdBy: string
+  createdAt: string
+}
+
+export interface CreateCombinedInvoiceInput {
+  customerId: string
+  currency: Currency
+  /** The shipment invoices to merge; every unpaid one in that currency when empty. */
+  shipmentIds: string[]
+  issueDate: string
+  dueDate?: string
+  note?: string
+  idempotencyKey: string
+}
+
+/** One amount paid against a combined invoice, spread over its shipments oldest first. */
+export interface CreateCombinedInvoicePaymentInput {
+  combinedInvoiceId: string
+  amount: number
+  method: string
+  date: string
+  note?: string
+  idempotencyKey: string
+}
+
 export interface PaymentRefund {
   id: string
   paymentId: string
