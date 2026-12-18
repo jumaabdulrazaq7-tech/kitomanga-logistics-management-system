@@ -9,7 +9,7 @@ import { allocateOldestFirst } from '../lib/customerAccount'
 import { buildDocuments, downloadBlob, mergePdfs } from '../lib/documentBundle'
 import { paymentReceiptDocument } from '../lib/shareableDocuments'
 import { formatAmount, paymentMethodOptions } from '../types'
-import type { Currency, Customer, CustomerPaymentResult } from '../types'
+import type { CombinedInvoice, Currency, Customer, CustomerPaymentResult } from '../types'
 import type { CustomerShipmentRow } from '../lib/customerAccount'
 
 interface Props {
@@ -20,6 +20,8 @@ interface Props {
   rows: CustomerShipmentRow[]
   /** Shows the joined receipts PDF in the profile's viewer. */
   onShowPdf: (blob: Blob, title: string, fileName: string) => void
+  /** Pay this combined invoice: only its shipments, in its currency. */
+  combinedInvoice?: CombinedInvoice | null
 }
 
 const CURRENCY_ORDER: Currency[] = ['USD', 'TZS', 'AED']
@@ -29,18 +31,20 @@ const CURRENCY_ORDER: Currency[] = ['USD', 'TZS', 'AED']
  * unpaid invoices in one currency, oldest first. The server does the split in
  * one transaction (record_customer_payment) and writes one receipt per invoice.
  */
-export default function CustomerPaymentModal({ open, onClose, customer, rows, onShowPdf }: Props) {
-  const { settings, addCustomerPayment, attachPaymentReceipt, shipments, getPaymentsForShipment, getExtraChargesForShipment } = useAppStore()
+export default function CustomerPaymentModal({ open, onClose, customer, rows, onShowPdf, combinedInvoice }: Props) {
+  const { settings, addCustomerPayment, payCombinedInvoice, attachPaymentReceipt, shipments, getPaymentsForShipment, getExtraChargesForShipment } = useAppStore()
 
   /** Unpaid, posted invoices per currency, oldest first, as the server will pay them. */
   const openByCurrency = useMemo(() => {
     const result: Partial<Record<Currency, CustomerShipmentRow[]>> = {}
+    const onInvoice = combinedInvoice ? new Set(combinedInvoice.shipmentIds) : null
     const payable = rows
       .filter(row => !row.voided && row.shipment.accountingJournalEntryId && row.financial.balance > 0.005)
+      .filter(row => !onInvoice || (onInvoice.has(row.shipment.id) && row.currency === combinedInvoice!.currency))
       .sort((a, b) => a.shipment.createdAt.localeCompare(b.shipment.createdAt) || a.shipment.id.localeCompare(b.shipment.id))
     for (const row of payable) (result[row.currency] ??= []).push(row)
     return result
-  }, [rows])
+  }, [rows, combinedInvoice])
   const currencies = CURRENCY_ORDER.filter(currency => openByCurrency[currency]?.length)
 
   const [currency, setCurrency] = useState<Currency | ''>(currencies[0] ?? '')
@@ -88,10 +92,15 @@ export default function CustomerPaymentModal({ open, onClose, customer, rows, on
     setError('')
     setSaving(true)
     try {
-      const saved = await addCustomerPayment({
-        customerId: customer.id, amount: value, currency: activeCurrency, method, date,
-        note: noteWithReference(note, reference), idempotencyKey: attemptKey,
-      })
+      const saved = combinedInvoice
+        ? await payCombinedInvoice({
+          combinedInvoiceId: combinedInvoice.id, amount: value, method, date,
+          note: noteWithReference(note, reference), idempotencyKey: attemptKey,
+        })
+        : await addCustomerPayment({
+          customerId: customer.id, amount: value, currency: activeCurrency, method, date,
+          note: noteWithReference(note, reference), idempotencyKey: attemptKey,
+        })
       toast.success(`${saved.allocations.length} receipt${saved.allocations.length === 1 ? '' : 's'} recorded: ${formatAmount(saved.amount, saved.currency)}`)
       if (receiptFile) {
         let failed = 0
@@ -136,12 +145,14 @@ export default function CustomerPaymentModal({ open, onClose, customer, rows, on
   }
 
   return (
-    <Modal open={open} onClose={close} title={result ? 'Payment recorded' : 'Pay customer balance'} width="max-w-xl">
+    <Modal open={open} onClose={close} title={result ? 'Payment recorded' : combinedInvoice ? `Pay ${combinedInvoice.invoiceNumber}` : 'Pay customer balance'} width="max-w-xl">
       {result ? (
         <div className="space-y-4" data-testid="customer-payment-result">
           <p className="text-sm text-slate-600">
             {formatAmount(result.amount, result.currency)} was split over {result.allocations.length} invoice{result.allocations.length === 1 ? '' : 's'}.
-            {result.outstandingAfter > 0.005 ? ` Still owed in ${result.currency}: ${formatAmount(result.outstandingAfter, result.currency)}.` : ` Nothing is owed in ${result.currency} now.`}
+            {combinedInvoice
+              ? (result.outstandingAfter > 0.005 ? ` Still owed on ${combinedInvoice.invoiceNumber}: ${formatAmount(result.outstandingAfter, result.currency)}.` : ` ${combinedInvoice.invoiceNumber} is now fully paid.`)
+              : (result.outstandingAfter > 0.005 ? ` Still owed in ${result.currency}: ${formatAmount(result.outstandingAfter, result.currency)}.` : ` Nothing is owed in ${result.currency} now.`)}
           </p>
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
             {result.allocations.map(row => (
@@ -166,7 +177,7 @@ export default function CustomerPaymentModal({ open, onClose, customer, rows, on
         </div>
       ) : !activeCurrency ? (
         <div className="space-y-4">
-          <p className="text-sm text-slate-600">This customer has no unpaid invoices.</p>
+          <p className="text-sm text-slate-600">{combinedInvoice ? 'Everything on this combined invoice is paid.' : 'This customer has no unpaid invoices.'}</p>
           <button type="button" onClick={close} className="secondary-button min-h-11 w-full">Close</button>
         </div>
       ) : (

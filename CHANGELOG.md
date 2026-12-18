@@ -11,8 +11,27 @@
 - Edit Shipment has a Shipment date field. Changing only the date does not
   issue a revised invoice; the change, who made it and the reason appear in
   Change History ("Shipment date changed") and the Activity Log.
-- Migration 20261218090000 adds valid_shipment_date() and
+- Migration 20261218100000 adds valid_shipment_date() and
   change_shipment_date(), and lets create_shipment take shipmentDate.
+
+### Combine a customer's unpaid invoices into one invoice
+- Customer Profile has a **Combine invoices** button. It lists the customer's
+  unpaid shipment invoices in one currency (all ticked; untick any to leave
+  out), takes an invoice date, optional due date and note, and issues one
+  invoice for the whole debt, numbered by the database as
+  `<invoice prefix>-C-YYYYMMDD-0001` (e.g. KML-INV-C-20261218-0001).
+- The PDF lists each shipment and its invoice number with invoiced, paid and
+  balance, the total amount due and the payment information. It can be
+  viewed, downloaded and sent by WhatsApp or email like any other document.
+- A new **Combined Invoices** tab shows each one with what is still owed
+  today, and lets staff **Pay** it (the money is spread over its shipments,
+  oldest first, one receipt each) or **Cancel** it with a reason.
+- Shipment invoices stay the accounting records: combining adds no journal
+  entries. A newer combined invoice covering the same shipments marks the
+  older one REPLACED.
+- Migration 20261218090000 (table combined_invoices, RPCs
+  create_combined_invoice, record_combined_invoice_payment,
+  cancel_combined_invoice); `pnpm test:db:combined-invoices`.
 
 ### Documents restyled to match the Horse Cargo layout
 - Invoice, payment receipt, goods received note, packing list, customer

@@ -387,4 +387,4 @@ revoke all on function public.change_shipment_date(text, text, text, uuid) from 
 grant execute on function public.change_shipment_date(text, text, text, uuid) to authenticated;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20261218090000', 'backdated_shipment_dates') on conflict (version) do nothing;
+values ('20261218100000', 'backdated_shipment_dates') on conflict (version) do nothing;

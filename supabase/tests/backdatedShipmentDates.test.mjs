@@ -2,7 +2,7 @@ import { database } from './helpers/localPostgres.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
-// 20261218090000_backdated_shipment_dates: a shipment can be entered with an
+// 20261218100000_backdated_shipment_dates: a shipment can be entered with an
 // earlier date, and the date of a saved shipment can be changed with a reason.
 const db = await database()
 const admin = '11111111-1111-1111-1111-111111111111'

@@ -17,6 +17,20 @@ export function customerPaymentErrorMessage(error: unknown): string {
   return paymentErrorMessage(error).replace('Refresh the shipment', 'Refresh the page')
 }
 
+export function combinedInvoiceErrorMessage(error: unknown): string {
+  const text = technicalErrorText(error)
+  if (text.includes('no unpaid')) return 'This customer has no unpaid invoices in that currency. Refresh the page.'
+  if (text.includes('is not an unpaid')) return 'One of the chosen shipments is already paid, voided or in another currency. Refresh the page and choose again.'
+  if (text.includes('due date')) return 'The due date cannot be before the invoice date.'
+  if (text.includes('still owed on this combined invoice')) return 'This amount is more than is still owed on this combined invoice. Refresh the page and try again.'
+  if (text.includes('already fully paid')) return 'This combined invoice is already fully paid.'
+  if (text.includes('was cancelled')) return 'This combined invoice was cancelled and cannot be paid.'
+  if (text.includes('only an active')) return 'Only an active combined invoice can be cancelled.'
+  if (text.includes('give a reason')) return 'Give a reason for cancelling.'
+  if (text.includes('combined invoice not found')) return 'This combined invoice is no longer available. Refresh the page.'
+  return customerPaymentErrorMessage(error)
+}
+
 export function paymentErrorMessage(error: unknown): string {
   const text = technicalErrorText(error)
   if (text.includes('payment exceeds') || text.includes('outstanding invoice balance')) {
