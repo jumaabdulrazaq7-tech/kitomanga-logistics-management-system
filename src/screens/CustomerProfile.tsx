@@ -196,7 +196,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     if (doc.kind === 'statement') return statementDocument(customer, statementRows, customerPayments, settings, doc.date)
     if (doc.kind === 'combined-invoice') {
       const invoice = combinedInvoices.find(candidate => candidate.id === doc.combinedInvoiceId)
-      return invoice ? combinedInvoiceDocument(invoice, customer, settings) : null
+      return invoice ? combinedInvoiceDocument(invoice, customer, settings, shipments) : null
     }
     if (doc.kind === 'invoice' && shipment) return invoiceDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
     if (doc.kind === 'grn' && shipment) return grnDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
@@ -224,7 +224,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   }
 
   async function openDoc(doc: DocRow, freshInvoice?: CombinedInvoice) {
-    const shareable = freshInvoice ? combinedInvoiceDocument(freshInvoice, customer, settings) : shareableFor(doc)
+    const shareable = freshInvoice ? combinedInvoiceDocument(freshInvoice, customer, settings, shipments) : shareableFor(doc)
     if (!shareable) { toast.error('This document is no longer available.'); return }
     setLoadingDoc(doc.key)
     try {
