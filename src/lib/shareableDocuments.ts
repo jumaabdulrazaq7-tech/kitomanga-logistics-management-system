@@ -37,9 +37,10 @@ export function invoiceDocument(shipment: Shipment, customer: Customer | undefin
 }
 
 /** A combined invoice is shared as an invoice (same document type for links and email). */
-export function combinedInvoiceDocument(invoice: CombinedInvoice, customer: Customer, settings: CompanySettings): ShareableDocument {
+export function combinedInvoiceDocument(invoice: CombinedInvoice, customer: Customer, settings: CompanySettings, shipments: Shipment[] = []): ShareableDocument {
+  const onInvoice = shipments.filter(shipment => invoice.shipmentIds.includes(shipment.id))
   return { key: `cinv-${invoice.id}`, ...base('INVOICE', invoice.invoiceNumber, customer), title: `Combined Invoice — ${invoice.invoiceNumber}`,
-    build: () => fromViewUrl(() => generateCombinedInvoicePDF(invoice, customer, settings, 'view')) }
+    build: () => fromViewUrl(() => generateCombinedInvoicePDF(invoice, customer, settings, 'view', onInvoice)) }
 }
 
 export function grnDocument(shipment: Shipment, customer: Customer | undefined, payments: PaymentRecord[], settings: CompanySettings, charges: CargoExtraCharge[]): ShareableDocument {

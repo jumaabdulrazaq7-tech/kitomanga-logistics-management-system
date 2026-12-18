@@ -1219,6 +1219,8 @@ export async function generateCombinedInvoicePDF(
   customer: Customer,
   settings: CompanySettings,
   mode: 'download' | 'view' = 'view',
+  /** The shipments on the invoice, for their cargo items, kg / CBM and rate. */
+  shipments: Shipment[] = [],
 ): Promise<string> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const pageW = doc.internal.pageSize.getWidth()
@@ -1246,23 +1248,32 @@ export async function generateCombinedInvoicePDF(
 
   y = sectionTitle(doc, settings, y, 'Shipments on this invoice')
   y = note(doc, y + 1.5, 'Each shipment keeps its own invoice number; this invoice brings together what is still owed on them.')
-  const rows: Cell[][] = invoice.lines.map((line, index) => [
-    String(index + 1),
-    shortDate(line.date),
-    `${line.trackingNumber}${line.invoiceNumber ? `\n${line.invoiceNumber}` : ''}`,
-    [line.description, [line.shipmentType, line.route].filter(Boolean).join(' · ')].filter(Boolean).join('\n'),
-    formatAmount(line.invoiced, currency),
-    formatAmount(line.paid, currency),
-    formatAmount(line.balance, currency),
-  ])
+  const byId = new Map(shipments.map(shipment => [shipment.id, shipment]))
+  const rows: Cell[][] = invoice.lines.map((line, index) => {
+    const shipment = byId.get(line.shipmentId)
+    return [
+      String(index + 1),
+      [line.trackingNumber, line.invoiceNumber, shortDate(line.date)].filter(Boolean).join('\n'),
+      combinedCargoText(line, shipment),
+      combinedMeasureText(line, shipment),
+      formatAmount(line.invoiced, currency),
+      formatAmount(line.paid, currency),
+      formatAmount(line.balance, currency),
+    ]
+  })
+  const totalKg = invoice.lines.reduce((sum, line) => sum + (byId.get(line.shipmentId)?.weightKg ?? line.weightKg ?? 0), 0)
+  const totalCbm = invoice.lines.reduce((sum, line) => sum + (byId.get(line.shipmentId)?.volumeCbm ?? line.volumeCbm ?? 0), 0)
+  const totalPcs = invoice.lines.reduce((sum, line) => sum + (byId.get(line.shipmentId)?.pcs ?? line.pieces ?? 0), 0)
   const totalIndex = rows.length
-  rows.push(
-    [{ content: 'TOTAL', colSpan: 4 }, formatAmount(invoice.totalInvoiced, currency), formatAmount(invoice.totalPaid, currency), formatAmount(invoice.totalDue, currency)],
-  )
+  rows.push([
+    { content: 'TOTAL', colSpan: 3 },
+    [`${formatQuantity(totalKg)} kg`, totalCbm > 0 ? `${formatQuantity(totalCbm)} cbm` : '', `${totalPcs} pcs`].filter(Boolean).join('\n'),
+    formatAmount(invoice.totalInvoiced, currency), formatAmount(invoice.totalPaid, currency), formatAmount(invoice.totalDue, currency),
+  ])
   y = documentTable(doc, y - 1,
-    ['NO.', 'DATE', 'SHIPMENT / INVOICE', 'CARGO', 'INVOICED', 'PAID', 'BALANCE'],
+    ['NO', 'SHIPMENT / INVOICE / DATE', 'CARGO DESCRIPTION', 'KG / CBM', 'INVOICED', 'PAID', 'BALANCE'],
     rows,
-    { rightAligned: [4, 5, 6], fontSize: 7.8, widths: { 0: 9, 1: 20, 2: 38, 4: 25, 5: 23, 6: 25 }, totalRows: [totalIndex] })
+    { rightAligned: [3, 4, 5, 6], fontSize: 7.4, widths: { 0: 8, 1: 39, 3: 22, 4: 21, 5: 19, 6: 21 }, totalRows: [totalIndex] })
 
   y = keyValueTable(doc, y, pageW - MARGIN * 2, [
     ['AMOUNT DUE', formatAmount(invoice.totalDue, currency), 'total'],
@@ -1285,4 +1296,42 @@ export async function generateCombinedInvoicePDF(
     return ''
   }
   return blobUrl(doc)
+}
+
+function formatQuantity(value: number): string {
+  return Number(value.toFixed(3)).toLocaleString('en-US')
+}
+
+/** Description, mode and route, then each cargo item, as on the single invoice. */
+function combinedCargoText(line: CombinedInvoice['lines'][number], shipment: Shipment | undefined): string {
+  const description = shipment?.description || line.description
+  const mode = [shipment?.shipmentType || line.shipmentType, shipment ? `${shipment.origin} to ${shipment.destinationCity}` : line.route].filter(Boolean).join(' · ')
+  const items = (shipment?.items ?? [])
+    .slice()
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.itemNumber - b.itemNumber)
+    .map(item => {
+      const priced = item.chargeBasis === 'PER_ITEM' && item.unitPrice
+        ? ` @ ${formatAmount(item.unitPrice, item.priceCurrency ?? 'USD')}`
+        : ''
+      return `${item.itemNumber}. ${item.description} (${item.quantity} ${item.unit})${priced}`
+    })
+  return [description, mode, ...items].filter(Boolean).join('\n')
+}
+
+/** Charged weight / volume, pieces and the rate billed. */
+function combinedMeasureText(line: CombinedInvoice['lines'][number], shipment: Shipment | undefined): string {
+  const kg = shipment?.weightKg ?? line.weightKg
+  const cbm = shipment?.volumeCbm ?? line.volumeCbm
+  const pcs = shipment?.pcs ?? line.pieces
+  const parts = [`${formatQuantity(kg || 0)} kg`]
+  if (cbm > 0) parts.push(`${formatQuantity(cbm)} cbm`)
+  parts.push(`${pcs || 0} pcs`)
+  if (shipment) {
+    const unit = shipment.pricingUnit || (shipment.shipmentType === 'Sea Cargo' ? 'CBM' : 'KG')
+    const rate = shipment.appliedRateUsd ?? shipment.baseRate
+    const allPerItem = shipment.items.length > 0 && shipment.items.every(item => item.chargeBasis === 'PER_ITEM')
+    if (allPerItem) parts.push('Per piece')
+    else if (rate) parts.push(`USD ${rate} / ${unit}`)
+  }
+  return parts.join('\n')
 }

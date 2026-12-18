@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Combined invoice shows the cargo, kg and rate of each shipment
+- Each shipment on a combined invoice now lists its cargo description, mode
+  and route, every cargo item with its quantity (and price per piece where
+  charged per piece), and its kg, CBM, pieces and billed rate, as the single
+  invoice does. The TOTAL row adds up kg, CBM and pieces.
+
 ### Earlier shipment dates and editable shipment dates
 - Create Shipment (Review step) has a Shipment Date field. It defaults to
   today; staff can choose an earlier date for cargo received before today
