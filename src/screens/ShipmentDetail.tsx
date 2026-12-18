@@ -530,7 +530,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
               <InfoRow label="Service" value={shipment.serviceType} />
               <InfoRow label="Category" value={shipment.cargoCategory} />
               <InfoRow label="Rate" value={shipment.shippingRate} />
-              <InfoRow label="Created" value={shipment.createdAt} />
+              <InfoRow label="Shipment Date" value={shipment.createdAt} />
               {shipment.notes && <InfoRow label="Notes" value={shipment.notes} />}
               <div className="grid gap-2 pt-1 sm:grid-cols-3">
                 <MetricChip label="Weight" value={`${shipment.weightKg.toLocaleString()} kg`} />

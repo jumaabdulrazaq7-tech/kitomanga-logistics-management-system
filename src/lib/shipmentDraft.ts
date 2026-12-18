@@ -32,6 +32,8 @@ export interface ShipmentDraftForm {
   overrideReason: string
   invoiceCurrency: Currency
   notes: string
+  /** Date the cargo was received (YYYY-MM-DD); empty means today. */
+  shipmentDate?: string
 }
 
 export interface ShipmentDraft {
@@ -83,6 +85,7 @@ export function hasDraftContent(form: ShipmentDraftForm): boolean {
     form.weightKg.trim() || form.totalCbm.trim() ||
     form.overrideRate.trim() || form.overrideReason.trim() ||
     form.notes.trim() ||
+    Boolean(form.shipmentDate) ||
     form.step > 0 ||
     form.shippingMethod !== empty.shippingMethod ||
     form.destinationCity !== empty.destinationCity ||
@@ -152,6 +155,7 @@ export function parseDraftForm(raw: unknown, fallbackRequestId: string): Shipmen
     overrideReason: text(data.overrideReason),
     invoiceCurrency: CURRENCIES.includes(data.invoiceCurrency as Currency) ? data.invoiceCurrency as Currency : base.invoiceCurrency,
     notes: text(data.notes),
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(text(data.shipmentDate)) ? { shipmentDate: text(data.shipmentDate) } : {}),
   }
 }
 
