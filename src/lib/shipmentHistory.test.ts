@@ -31,3 +31,9 @@ test('hold and cancel events read as their own entries', () => {
   assert.equal(entry.title, 'Put on hold')
   assert.equal(entry.reason, 'Unpaid balance')
 })
+
+test('a date-only change reads as "Shipment date changed"', () => {
+  const [entry] = buildShipmentHistory([], [{ revision: 1, reason: 'Received last week', actor_name: 'Asha', created_at: '2026-12-18T08:00:00Z', before_snapshot: { created_at: '2026-12-18' }, result: { shipment: { created_at: '2026-12-10' } } }])
+  assert.equal(entry.title, 'Shipment date changed')
+  assert.deepEqual(entry.changes, [{ field: 'Shipment date', before: '2026-12-18', after: '2026-12-10' }])
+})

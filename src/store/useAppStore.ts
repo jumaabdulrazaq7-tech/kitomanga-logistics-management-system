@@ -331,9 +331,12 @@ interface AppState {
   getCustomer: (id: string) => Customer | undefined
 
   // Shipment CRUD
-  addShipment: (data: Omit<Shipment, 'id' | 'trackingNumber' | 'invoiceNumber' | 'statusHistory' | 'createdAt' | 'updatedAt'>, requestId: string) => Promise<Shipment>
+  /** shipmentDate (YYYY-MM-DD, not in the future) dates cargo received earlier; empty means today. */
+  addShipment: (data: Omit<Shipment, 'id' | 'trackingNumber' | 'invoiceNumber' | 'statusHistory' | 'createdAt' | 'updatedAt'> & { shipmentDate?: string }, requestId: string) => Promise<Shipment>
   updateShipment: (id: string, data: Partial<Shipment>) => Promise<void>
   correctShipmentInvoice: (id: string, changes: import('../lib/shipmentCorrection').ShipmentCorrection, reason: string, expectedRevision: number, requestId: string) => Promise<Shipment>
+  /** Changes a saved shipment's date (reason recorded in Change History). */
+  changeShipmentDate: (id: string, shipmentDate: string, reason: string, requestId: string) => Promise<Shipment>
   deleteShipment: (id: string, reason: string) => Promise<void>
   getShipment: (id: string) => Shipment | undefined
   updateShipmentStatus: (id: string, input: StatusTransitionInput) => Promise<void>
@@ -547,6 +550,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           isOnHold: data.isOnHold ?? false,
           notes: data.notes ?? null,
           createdBy: data.createdBy,
+          shipmentDate: data.shipmentDate || null,
         },
         p_items: data.items.map(item => ({
           itemNumber: item.itemNumber,
@@ -585,6 +589,19 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const corrected = mapShipment(result.shipment)
     set(state => ({ shipments: state.shipments.map(shipment => shipment.id === id && (shipment.invoiceRevision ?? 1) <= (corrected.invoiceRevision ?? 1) ? corrected : shipment) }))
     return corrected
+  },
+  changeShipmentDate: async (id, shipmentDate, reason, requestId) => {
+    const response = await supabase.rpc('change_shipment_date', {
+      p_shipment_id: id, p_shipment_date: shipmentDate, p_reason: reason.trim(), p_request_id: requestId,
+    })
+    if (response.error) throw new Error(response.error.message)
+    const result: any = unwrapRpcRow(response.data)
+    if (result?.shipment?.id !== id || result?.requestId !== requestId || !Array.isArray(result.shipment.shipment_items)) {
+      throw new Error('The date change could not be confirmed. Refresh before retrying.')
+    }
+    const changed = mapShipment(result.shipment)
+    set(state => ({ shipments: state.shipments.map(shipment => shipment.id === id ? { ...shipment, createdAt: changed.createdAt, updatedAt: changed.updatedAt } : shipment) }))
+    return changed
   },
   updateShipment: async (id, data) => {
     const patch: Record<string, unknown> = { updated_at: todayDate() }

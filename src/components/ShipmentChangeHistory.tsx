@@ -25,7 +25,7 @@ export default function ShipmentChangeHistory({ shipment }: { shipment: Shipment
         setCorrections((data ?? []) as CorrectionRow[])
       })
     return () => { active = false }
-  }, [shipment.id, revision])
+  }, [shipment.id, revision, shipment.createdAt])
 
   const entries = buildShipmentHistory(shipment.statusHistory, corrections)
 

@@ -26,6 +26,7 @@ export interface CorrectionRow {
 }
 
 const SHIPMENT_FIELDS: [string, string][] = [
+  ['created_at', 'Shipment date'],
   ['customer_name_snapshot', 'Customer name'],
   ['customer_phone_snapshot', 'Customer phone'],
   ['customer_email_snapshot', 'Customer email'],
@@ -107,13 +108,15 @@ export function buildShipmentHistory(statusHistory: readonly StatusEvent[], corr
     })
   }
   for (const row of corrections) {
+    const changes = correctionChanges(row.before_snapshot, row.result?.shipment)
+    const dateOnly = changes.length > 0 && changes.every(change => change.field === 'Shipment date')
     entries.push({
       kind: 'edit',
       at: row.created_at,
       by: row.actor_name || 'Unknown',
-      title: `Shipment edited (invoice revision ${row.revision})`,
+      title: dateOnly ? 'Shipment date changed' : `Shipment edited (invoice revision ${row.revision})`,
       reason: row.reason,
-      changes: correctionChanges(row.before_snapshot, row.result?.shipment),
+      changes,
     })
   }
   return entries.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())

@@ -9,6 +9,7 @@ import { useRatesStore } from '../store/useRatesStore'
 import PageHeader from '../components/PageHeader'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { useShipmentDraftStore } from '../store/useShipmentDraftStore'
+import { businessToday } from '../lib/businessDate'
 import {
   SHIPMENT_STEPS,
   draftCustomerLabel,
@@ -79,6 +80,10 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const [overrideReason, setOverrideReason] = useState(initial.overrideReason)
   const [invoiceCurrency, setInvoiceCurrency] = useState<Currency>(initial.invoiceCurrency)
   const [notes, setNotes] = useState(initial.notes)
+  // Empty = today. Cargo received earlier can be entered with its real date.
+  const [shipmentDate, setShipmentDate] = useState(initial.shipmentDate ?? '')
+  const businessDay = businessToday()
+  const effectiveShipmentDate = shipmentDate || businessDay
   const [saving, setSaving] = useState(false)
   const [createdShipment, setCreatedShipment] = useState<Shipment | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -98,9 +103,9 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const draftForm = useMemo<ShipmentDraftForm>(() => ({
     version: 1, requestId: requestIdRef.current, step, customerId, customerSearch, newCustomer, shippingMethod,
     destinationCity, items, weightKg, totalCbm, dimensions, overrideEnabled, overrideRate, overrideReason,
-    invoiceCurrency, notes,
+    invoiceCurrency, notes, ...(shipmentDate ? { shipmentDate } : {}),
   }), [step, customerId, customerSearch, newCustomer, shippingMethod, destinationCity, items, weightKg, totalCbm,
-    dimensions, overrideEnabled, overrideRate, overrideReason, invoiceCurrency, notes])
+    dimensions, overrideEnabled, overrideRate, overrideReason, invoiceCurrency, notes, shipmentDate])
 
   // Autosave: every change is kept on this device at once and uploaded to the
   // server shortly after typing pauses, so the entry can be resumed anywhere.
@@ -198,6 +203,9 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
       if (!configuredRate) return `${shippingMethod} rate has not been configured. Please contact an administrator.`
       if (rateOverridden && (!canOverride || Number(overrideRate) <= 0 || !overrideReason.trim())) return 'An authorized override requires a positive rate and a reason.'
     }
+    if (index === 6 && shipmentDate && (!/^\d{4}-\d{2}-\d{2}$/.test(shipmentDate) || shipmentDate > businessDay || shipmentDate < '2000-01-01')) {
+      return 'Shipment date cannot be in the future.'
+    }
     if (index === 5 && invoiceCurrency !== 'USD' && !invoiceAmount) {
       return `An exchange rate for ${invoiceCurrency} is not available. Please update Exchange Rates before generating this invoice.`
     }
@@ -252,7 +260,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   }
 
   async function createShipment() {
-    for (let index = 0; index <= 5; index += 1) {
+    for (let index = 0; index <= 6; index += 1) {
       const error = validateStep(index)
       if (error) { toast.error(error); setStep(index); return }
     }
@@ -310,6 +318,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
         invoiceFinalizedAt: new Date().toISOString(),
         notes,
         createdBy: currentUser.email,
+        shipmentDate: shipmentDate && shipmentDate !== businessDay ? shipmentDate : undefined,
       }, requestIdRef.current)
       finishedRef.current = true
       removeDraft(draftId).catch(error => console.warn('[drafts] could not remove completed draft:', error))
@@ -529,10 +538,14 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
             <Step title="Review Shipment" hint="Confirm the customer, cargo, price and invoice before creating.">
               <div className="grid md:grid-cols-2 gap-4">
                 <ReviewCard title="Customer"><SummaryRow label="Name" value={selectedCustomer?.name || newCustomer.name} /><SummaryRow label="Phone" value={selectedCustomer?.phone || newCustomer.phone || '—'} /><SummaryRow label="Email" value={selectedCustomer?.email || newCustomer.email || '—'} /></ReviewCard>
-                <ReviewCard title="Shipping"><SummaryRow label="Method" value={shippingMethod} /><SummaryRow label="Destination" value={`${destinationCity}, Tanzania`} />{!allPerItem && <SummaryRow label={pricingUnit} value={`${measurement} ${pricingUnit}`} />}</ReviewCard>
+                <ReviewCard title="Shipping"><SummaryRow label="Method" value={shippingMethod} /><SummaryRow label="Destination" value={`${destinationCity}, Tanzania`} /><SummaryRow label="Shipment Date" value={effectiveShipmentDate === businessDay ? `${effectiveShipmentDate} (today)` : effectiveShipmentDate} />{!allPerItem && <SummaryRow label={pricingUnit} value={`${measurement} ${pricingUnit}`} />}</ReviewCard>
                 <ReviewCard title="Cargo Items">{items.map(item => <SummaryRow key={item.itemNumber} label={`${item.itemNumber}. ${item.description}`} value={item.chargeBasis === 'PER_ITEM' ? perItemLine(pricedItems[items.indexOf(item)]) : `${item.quantity} ${item.unit}`} />)}</ReviewCard>
                 <ReviewCard title="Pricing & Invoice">{!allPerItem && <SummaryRow label="Applied Rate" value={`USD ${appliedRate} / ${pricingUnit}`} />}{hasPerItem && <SummaryRow label="Charged per piece" value={perItemSummary(perItemItems)} />}<SummaryRow label="Base Value" value={`USD ${baseAmountUsd}`} /><SummaryRow label="Invoice Currency" value={invoiceCurrency} /><SummaryRow label="Invoice Total" value={invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : '—'} /><SummaryRow label="FX Rate Date" value={applicableFx?.rate.rateDate || 'Not required for USD'} /></ReviewCard>
               </div>
+              <Field label="Shipment Date (date cargo was received)">
+                <input type="date" max={businessDay} value={effectiveShipmentDate} onChange={event => setShipmentDate(event.target.value === businessDay ? '' : event.target.value)} className="form-input max-w-xs" data-testid="shipment-date" />
+                <span className="mt-1 block text-xs text-slate-500">Leave as today for new cargo. Choose an earlier date to enter cargo received before today. Shipment and invoice numbers are still assigned today.</span>
+              </Field>
               <Field label="Internal Notes"><textarea value={notes} onChange={event => setNotes(event.target.value)} rows={3} className="form-input resize-none" /></Field>
             </Step>
           )}

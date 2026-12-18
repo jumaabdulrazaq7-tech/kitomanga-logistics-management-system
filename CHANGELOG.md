@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Earlier shipment dates and editable shipment dates
+- Create Shipment (Review step) has a Shipment Date field. It defaults to
+  today; staff can choose an earlier date for cargo received before today
+  (never a future date). The date is used on the invoice, statement, aging and
+  lists. Shipment and invoice numbers are still allocated by the database with
+  today's date, and the timeline notes the day it was entered.
+- Edit Shipment has a Shipment date field. Changing only the date does not
+  issue a revised invoice; the change, who made it and the reason appear in
+  Change History ("Shipment date changed") and the Activity Log.
+- Migration 20261218090000 adds valid_shipment_date() and
+  change_shipment_date(), and lets create_shipment take shipmentDate.
+
 ### Documents restyled to match the Horse Cargo layout
 - Invoice, payment receipt, goods received note, packing list, customer
   statement and the 152 x 101 mm shipping label now share one layout taken
