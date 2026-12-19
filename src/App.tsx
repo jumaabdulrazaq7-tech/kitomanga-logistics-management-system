@@ -65,23 +65,44 @@ export type Screen =
   | 'activity'
   | 'reviews'
 
-const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard', icon: GridIcon, screen: 'dashboard' as Screen, permission: 'dashboard.view' as PermissionCode },
-  { id: 'shipments', label: 'Shipments', icon: BoxIcon, screen: 'shipments' as Screen, permission: 'shipments.view' as PermissionCode },
-  { id: 'customers', label: 'Customers', icon: UsersIcon, screen: 'customers' as Screen, permission: 'customers.view' as PermissionCode },
-  { id: 'packing-list', label: 'Packing Lists', icon: ListIcon, screen: 'packing-list' as Screen, permission: 'packing.view' as PermissionCode },
-  { id: 'scan-item', label: 'Scan Item', icon: QrScanIcon, screen: 'scan-item' as Screen, permission: 'packing.view' as PermissionCode },
-  { id: 'storage', label: 'Storage', icon: WarehouseIcon, screen: 'storage' as Screen, permission: 'packing.view' as PermissionCode },
-  { id: 'payments', label: 'Payments', icon: ReceiptIcon, screen: 'payments' as Screen, permission: 'payments.view' as PermissionCode },
-  { id: 'reviews', label: 'Customer Reviews', icon: StarIcon, screen: 'reviews' as Screen, permission: 'dashboard.view' as PermissionCode },
-  { id: 'divider1', label: '', icon: null, screen: null as unknown as Screen },
-  { id: 'expenses', label: 'Expenses', icon: WalletIcon, screen: 'expenses' as Screen, permission: 'expenses.view' as PermissionCode },
-  { id: 'reports', label: 'Financial Reports', icon: ChartIcon, screen: 'reports' as Screen, permission: 'reports.view' as PermissionCode },
-  { id: 'staff', label: 'Staff Management', icon: ShieldIcon, screen: 'staff' as Screen, permission: 'staff.view' as PermissionCode },
-  { id: 'settings', label: 'Company Settings', icon: CogIcon, screen: 'settings' as Screen, permission: 'settings.view' as PermissionCode },
-  { id: 'agents', label: 'Agents & Approvals', icon: ShieldIcon, screen: 'agents' as Screen, permission: 'payments.view' as PermissionCode },
-  { id: 'activity', label: 'Activity Log', icon: ListIcon, screen: 'activity' as Screen, permission: 'reports.view' as PermissionCode, managersOnly: true },
+type NavItem = { id: string; label: string; icon: () => React.JSX.Element; screen: Screen; permission: PermissionCode; managersOnly?: boolean }
+type NavGroup = { id: string; label: string; icon: () => React.JSX.Element; items: NavItem[] }
+
+// One navigation catalogue for the sidebar, the phone drawer and the bottom bar.
+// Areas are grouped like the Horse Cargo app: one group open at a time.
+// This only organises screens; permissions are still checked per screen.
+const NAV_HOME: NavItem = { id: 'dashboard', label: 'Dashboard', icon: GridIcon, screen: 'dashboard', permission: 'dashboard.view' }
+const NAV_GROUPS: NavGroup[] = [
+  { id: 'cargo', label: 'Cargo Operations', icon: BoxIcon, items: [
+    { id: 'shipments', label: 'Shipments', icon: BoxIcon, screen: 'shipments', permission: 'shipments.view' },
+    { id: 'packing-list', label: 'Packing Lists', icon: ListIcon, screen: 'packing-list', permission: 'packing.view' },
+    { id: 'scan-item', label: 'Scan Item', icon: QrScanIcon, screen: 'scan-item', permission: 'packing.view' },
+    { id: 'storage', label: 'Storage', icon: WarehouseIcon, screen: 'storage', permission: 'packing.view' },
+  ] },
+  { id: 'sales', label: 'Sales', icon: UsersIcon, items: [
+    { id: 'customers', label: 'Customers', icon: UsersIcon, screen: 'customers', permission: 'customers.view' },
+    { id: 'reviews', label: 'Customer Reviews', icon: StarIcon, screen: 'reviews', permission: 'dashboard.view' },
+  ] },
+  { id: 'finance', label: 'Finance', icon: WalletIcon, items: [
+    { id: 'payments', label: 'Payments', icon: ReceiptIcon, screen: 'payments', permission: 'payments.view' },
+    { id: 'expenses', label: 'Expenses', icon: WalletIcon, screen: 'expenses', permission: 'expenses.view' },
+    { id: 'reports', label: 'Financial Reports', icon: ChartIcon, screen: 'reports', permission: 'reports.view' },
+    { id: 'agents', label: 'Agents & Approvals', icon: ShieldIcon, screen: 'agents', permission: 'payments.view' },
+  ] },
+  { id: 'administration', label: 'Administration', icon: CogIcon, items: [
+    { id: 'staff', label: 'Staff Management', icon: ShieldIcon, screen: 'staff', permission: 'staff.view' },
+    { id: 'settings', label: 'Company Settings', icon: CogIcon, screen: 'settings', permission: 'settings.view' },
+    { id: 'activity', label: 'Activity Log', icon: ListIcon, screen: 'activity', permission: 'reports.view', managersOnly: true },
+  ] },
 ]
+
+/** Detail screens belong to the list they were opened from (sidebar highlight and phone Back button). */
+const PARENT_SCREEN: Partial<Record<Screen, Screen>> = {
+  'shipment-detail': 'shipments',
+  'create-shipment': 'shipments',
+  'customer-detail': 'customers',
+  'item-detail': 'scan-item',
+}
 
 const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
   dashboard: 'dashboard.view',
@@ -140,6 +161,8 @@ export default function App() {
   const [docsEverOpened, setDocsEverOpened] = useState(false)
   useEffect(() => { if (docsOpen) setDocsEverOpened(true) }, [docsOpen])
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  // undefined = follow the current screen's group; null = all closed.
+  const [openGroup, setOpenGroup] = useState<string | null | undefined>(undefined)
   const [profileOpen, setProfileOpen] = useState(false)
   const [topbarSearch, setTopbarSearch] = useState('')
   const [shipmentsSeed, setShipmentsSeed] = useState<{ query: string; status: ShipmentStatus | ''; nonce: number }>({ query: '', status: '', nonce: 0 })
@@ -223,6 +246,7 @@ export default function App() {
     }
     setScreen(s)
     setMobileNavOpen(false)
+    setOpenGroup(undefined)
     if (s === 'shipment-detail' && id) setActiveShipmentId(id)
     if (s === 'item-detail' && id) setActiveItemCode(id)
     if (s === 'customer-detail' && id) setActiveCustomerId(id)
@@ -253,12 +277,14 @@ export default function App() {
     return <AppLoading label="Loading cargo operations" />
   }
 
-  const visibleNav = NAV_ITEMS.filter(item => (!('managersOnly' in item) || currentUser?.role === 'Admin' || currentUser?.role === 'Manager') && (!item.permission || hasPermission(
+  const allowed = (item: NavItem) => (!item.managersOnly || currentUser?.role === 'Admin' || currentUser?.role === 'Manager') && hasPermission(
     currentUser?.role,
     item.permission,
     currentUser?.permissionsMode,
     currentUser?.permissions,
-  )))
+  )
+  const homeVisible = allowed(NAV_HOME)
+  const visibleGroups = NAV_GROUPS.map(group => ({ ...group, items: group.items.filter(allowed) })).filter(group => group.items.length > 0)
   const currentScreenPermission = SCREEN_PERMISSIONS[screen]
   const currentScreenAllowed = !currentScreenPermission || hasPermission(
     currentUser?.role,
@@ -268,6 +294,25 @@ export default function App() {
   )
   const initials = currentUser ? currentUser.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'KM'
   const pageMeta = SCREEN_TITLES[screen] || SCREEN_TITLES.dashboard!
+  const navScreen = PARENT_SCREEN[screen] ?? screen
+  const activeGroup = visibleGroups.find(group => group.items.some(item => item.screen === navScreen))?.id ?? null
+  const shownGroup = openGroup === undefined ? activeGroup : openGroup
+  const parentScreen = PARENT_SCREEN[screen]
+  const canScan = visibleGroups.some(group => group.items.some(item => item.id === 'scan-item'))
+  const visibleItem = (id: string) => visibleGroups.flatMap(group => group.items).find(item => item.id === id)
+
+  function openScreen(item: NavItem) {
+    if (item.id === 'shipments') goToShipments()
+    else navigate(item.screen)
+  }
+
+  // Phone bottom bar: Home · Shipments · Scan · Customers · More (only what the user may open).
+  const bottomItems = [
+    homeVisible ? { id: 'dashboard', label: 'Home', icon: GridIcon, onClick: () => navigate('dashboard'), active: navScreen === 'dashboard' } : null,
+    visibleItem('shipments') ? { id: 'shipments', label: 'Shipments', icon: BoxIcon, onClick: () => goToShipments(), active: navScreen === 'shipments' } : null,
+    canScan ? { id: 'scan-item', label: 'Scan', icon: QrScanIcon, onClick: () => navigate('scan-item'), active: navScreen === 'scan-item', raised: true } : null,
+    visibleItem('customers') ? { id: 'customers', label: 'Customers', icon: UsersIcon, onClick: () => navigate('customers'), active: navScreen === 'customers' } : null,
+  ].filter(Boolean) as { id: string; label: string; icon: () => React.JSX.Element; onClick: () => void; active: boolean; raised?: boolean }[]
 
   return (
     <div className="app-shell flex h-[100dvh] min-h-0 overflow-hidden">
@@ -276,108 +321,91 @@ export default function App() {
       {mobileNavOpen && <button aria-label="Close navigation backdrop" onClick={() => setMobileNavOpen(false)} className="fixed inset-0 z-30 bg-black/50 lg:hidden" />}
 
       {/* Sidebar */}
-      <aside className={`app-sidebar fixed inset-y-0 left-0 z-40 flex w-[280px] flex-shrink-0 flex-col shadow-2xl transition-all duration-200 lg:relative lg:z-auto lg:translate-x-0 lg:shadow-none ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'lg:w-[84px]' : 'lg:w-[236px]'}`}>
-        {/* Logo */}
+      <aside className={`app-sidebar fixed inset-y-0 left-0 z-40 flex w-[280px] flex-shrink-0 flex-col shadow-2xl transition-all duration-200 lg:relative lg:z-auto lg:translate-x-0 lg:shadow-none ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'is-collapsed lg:w-[84px]' : 'lg:w-[248px]'}`}>
         <div className="sidebar-brand-row">
-          <div className="flex w-full items-center gap-3 lg:hidden">
-            <SidebarBrand />
-            <button onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="flex size-11 shrink-0 items-center justify-center rounded-xl text-navy-200 transition-colors hover:bg-white/10 hover:text-white"><CloseIcon /></button>
-          </div>
-          <div className={`hidden w-full items-center lg:flex ${sidebarCollapsed ? 'justify-center' : 'gap-3'}`}>
-            {sidebarCollapsed ? (
-              <button onClick={() => setSidebarCollapsed(false)} aria-label="Expand navigation" title="Expand navigation" className="sidebar-logo-button">
+          <button onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="sidebar-corner-button flex lg:hidden"><CloseIcon /></button>
+          {sidebarCollapsed ? (
+            <>
+              <div className="flex justify-center lg:hidden"><SidebarBrand /></div>
+              <button onClick={() => setSidebarCollapsed(false)} aria-label="Expand navigation" title="Expand navigation" className="sidebar-logo-button hidden lg:flex">
                 <BrandLogo variant="mark" className="sidebar-logo h-11" priority />
               </button>
-            ) : (
-              <>
-                <SidebarBrand />
-                <button onClick={() => setSidebarCollapsed(true)} aria-label="Collapse navigation" title="Collapse navigation" className="flex size-10 shrink-0 items-center justify-center rounded-xl text-navy-300 transition-colors hover:bg-white/10 hover:text-white"><ChevronLeftIcon /></button>
-              </>
-            )}
-          </div>
+            </>
+          ) : (
+            <>
+              <div className="flex justify-center"><SidebarBrand /></div>
+              <button onClick={() => setSidebarCollapsed(true)} aria-label="Collapse navigation" title="Collapse navigation" className="sidebar-corner-button hidden lg:flex"><ChevronLeftIcon /></button>
+            </>
+          )}
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
-          {visibleNav.map(item => {
-            if (!item.label) return <div key={item.id} className="my-2 mx-2 border-t" style={{ borderColor: 'rgba(255,255,255,0.07)' }} />
-            const Icon = item.icon!
-            const isActive = screen === item.screen || (item.id === 'shipments' && ['shipment-detail', 'create-shipment'].includes(screen)) || (item.id === 'scan-item' && screen === 'item-detail') || (item.id === 'customers' && screen === 'customer-detail')
+        <nav className="grouped-menu flex-1 overflow-y-auto px-2.5 py-2" aria-label="Main navigation">
+          {homeVisible && <NavLink item={NAV_HOME} active={navScreen === 'dashboard'} collapsed={sidebarCollapsed} onClick={() => navigate('dashboard')} />}
+          {visibleGroups.map(group => {
+            const GroupIcon = group.icon
+            const open = shownGroup === group.id
             return (
-              <button
-                key={item.id}
-                onClick={() => item.id === 'shipments' ? goToShipments() : navigate(item.screen)}
-                title={sidebarCollapsed ? item.label : undefined}
-                className={`sidebar-nav-item group flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-sm transition-all ${isActive ? 'is-active text-white' : 'text-navy-100/80 hover:text-white'}`}
-              >
-                <span className={`flex-shrink-0 ${isActive ? 'text-cargo-400' : 'text-navy-400 group-hover:text-navy-200'}`}><Icon /></span>
-                <span className={`truncate font-medium ${sidebarCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
-                {isActive && <span className={`ml-auto size-1.5 flex-shrink-0 rounded-full bg-cargo-500 ${sidebarCollapsed ? 'lg:hidden' : ''}`} />}
-              </button>
+              <div key={group.id} className="menu-group">
+                <button
+                  type="button"
+                  onClick={() => setOpenGroup(open ? null : group.id)}
+                  aria-expanded={open}
+                  aria-controls={`menu-group-${group.id}`}
+                  title={sidebarCollapsed ? group.label : undefined}
+                  className={`menu-group-toggle ${activeGroup === group.id ? 'is-active-group' : ''}`}
+                >
+                  <GroupIcon />
+                  <span className="menu-group-label">{group.label}</span>
+                  <span className="menu-chevron" aria-hidden="true">›</span>
+                </button>
+                <div id={`menu-group-${group.id}`} className="menu-group-links" hidden={!open && !sidebarCollapsed}>
+                  {group.items.map(item => <NavLink key={item.id} item={item} active={navScreen === item.screen} collapsed={sidebarCollapsed} onClick={() => openScreen(item)} />)}
+                </div>
+              </div>
             )
           })}
         </nav>
 
         {/* User footer */}
-        <div className="border-t border-white/[0.07] px-3 pt-3 lg:hidden">
-          <LanguageSwitch tone="dark" />
-        </div>
-        <div className={`border-t border-white/[0.07] px-3 py-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-            <div className="flex items-center gap-2.5">
-              <button onClick={() => setProfileOpen(true)} aria-label="My Profile" title="My Profile" className="rounded-full">
-                <Avatar path={currentUser?.avatarPath} initials={initials} sizeClass="size-7" />
-              </button>
-              <div className="overflow-hidden flex-1">
-                <div className="text-white text-xs font-medium truncate">{currentUser?.name}</div>
-                <div className="text-navy-400 text-[10px]">{currentUser?.role}</div>
-              </div>
-              <button onClick={handleLogout} title="Sign out" className="flex size-11 flex-shrink-0 items-center justify-center rounded-lg text-navy-300 transition-colors hover:bg-white/10 hover:text-white"><LogoutIcon /></button>
-            </div>
+        <div className={`side-foot ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+          <div className="flex items-center gap-2.5">
+            <button onClick={() => setProfileOpen(true)} aria-label="My Profile" title="My Profile" className="rounded-full">
+              <Avatar path={currentUser?.avatarPath} initials={initials} sizeClass="size-8" />
+            </button>
+            <button onClick={() => setProfileOpen(true)} className="min-w-0 flex-1 text-left" title="My Profile">
+              <div className="truncate text-[13px] font-semibold text-white" translate="no">{currentUser?.name}</div>
+              <div className="side-foot-role truncate text-[11px]">{currentUser?.role}</div>
+            </button>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <LanguageSwitch tone="dark" />
+            <button onClick={handleLogout} title="Sign out" aria-label="Sign out" className="side-foot-logout"><LogoutIcon /></button>
+          </div>
         </div>
       </aside>
 
       {/* Main content */}
       <div className="app-main flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="mobile-topbar safe-area-top flex min-h-16 flex-shrink-0 items-center gap-3 px-3 lg:hidden">
-          <button onClick={() => setMobileNavOpen(true)} aria-label="Open navigation" className="flex size-11 items-center justify-center rounded-xl border border-slate-200 text-navy-900 hover:bg-slate-50"><MenuIcon /></button>
-          <div className="min-w-0 flex-1"><div className="text-[10px] font-bold uppercase tracking-[0.14em] text-navy-600">{pageMeta.eyebrow}</div><div className="truncate text-sm font-bold text-ink">{pageMeta.title}</div></div>
-          <button onClick={() => setDocsOpen(true)} aria-label="Open documents" className="flex size-11 items-center justify-center rounded-xl border border-slate-200 text-navy-900"><FolderOpenIcon /></button>
-          <button onClick={() => setProfileOpen(true)} aria-label="My Profile" title="My Profile" className="rounded-full">
-            <Avatar path={currentUser?.avatarPath} initials={initials} sizeClass="size-9" />
-          </button>
+        <header className="mobile-topbar safe-area-top flex min-h-14 flex-shrink-0 items-center gap-2 px-2.5 lg:hidden">
+          {parentScreen
+            ? <button onClick={() => parentScreen === 'shipments' ? goToShipments() : navigate(parentScreen)} aria-label="Back" className="topbar-icon-button"><ArrowLeftIcon /></button>
+            : <span className="mobile-brand"><BrandLogo variant="mark" className="h-7 w-7" priority /></span>}
+          <div className="min-w-0 flex-1 truncate text-[15px] font-bold">{pageMeta.title}</div>
+          <button onClick={() => goToShipments()} aria-label="Search shipments" className="topbar-icon-button"><SearchIcon /></button>
+          <button onClick={() => setDocsOpen(true)} aria-label="Open documents" className="topbar-icon-button"><FolderOpenIcon /></button>
+          <LanguageSwitch tone="dark" />
         </header>
         {/* Top header */}
-        <header className="desktop-topbar hidden min-h-[72px] flex-shrink-0 items-center gap-5 px-6 lg:flex">
-          <div className="min-w-44">
-            <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-navy-600">{pageMeta.eyebrow}</div>
-            <div className="mt-0.5 text-lg font-bold text-ink">{pageMeta.title}</div>
-          </div>
-          <div className="flex-1">
-            <form className="relative max-w-sm" onSubmit={event => { event.preventDefault(); goToShipments({ query: topbarSearch }) }}>
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-              <input value={topbarSearch} onChange={event => setTopbarSearch(event.target.value)} placeholder="Search tracking # or customer…" aria-label="Search tracking number or customer" className="topbar-search w-full rounded-xl py-2 pl-9 pr-3 text-sm placeholder:text-slate-400" />
-            </form>
-          </div>
-          <button onClick={() => setDocsOpen(true)} className="flex items-center gap-1.5 text-xs font-medium text-ink border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-50 transition-colors">
-            <FolderOpenIcon /> Documents
-          </button>
-          <button onClick={() => navigate('public-tracking')} className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-50 transition-colors">
-            <ExternalIcon /> Public Portal
-          </button>
-          <LanguageSwitch />
-          <div className="h-5 w-px bg-slate-200" />
-          <div className="flex items-center gap-2">
-            <div className="text-right">
-              <div className="text-xs font-semibold text-slate-800">{currentUser?.name}</div>
-              <div className="text-[10px] text-slate-400">{currentUser?.role}</div>
-            </div>
-            <button onClick={() => setProfileOpen(true)} aria-label="My Profile" title="My Profile" className="rounded-full">
-              <Avatar path={currentUser?.avatarPath} initials={initials} sizeClass="size-9" />
-            </button>
-            <button onClick={handleLogout} title="Sign out" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"><LogoutIcon /></button>
-          </div>
+        <header className="desktop-topbar hidden min-h-[60px] flex-shrink-0 items-center gap-3 px-6 lg:flex">
+          <div className="min-w-0 flex-1 truncate text-base font-bold text-ink">{pageMeta.title}</div>
+          <form className="relative w-full max-w-xs" onSubmit={event => { event.preventDefault(); goToShipments({ query: topbarSearch }) }}>
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"><SearchIcon /></span>
+            <input value={topbarSearch} onChange={event => setTopbarSearch(event.target.value)} placeholder="Search tracking # or customer…" aria-label="Search tracking number or customer" className="topbar-search w-full rounded-lg py-2 pl-9 pr-3 text-sm placeholder:text-slate-400" />
+          </form>
+          {canScan && <button onClick={() => navigate('scan-item')} className="top-tool is-brand"><QrScanIcon /> Scan</button>}
+          <button onClick={() => setDocsOpen(true)} className="top-tool"><FolderOpenIcon /> Documents</button>
+          <button onClick={() => navigate('public-tracking')} className="top-tool"><ExternalIcon /> Public Portal</button>
         </header>
 
         {/* Page content */}
@@ -405,27 +433,47 @@ export default function App() {
         </main>
       </div>
 
+      {/* Phone bottom bar */}
+      <nav className="bottom-nav" aria-label="Quick navigation" style={{ '--bottom-items': bottomItems.length + 1 } as React.CSSProperties}>
+        {bottomItems.map(item => {
+          const Icon = item.icon
+          return (
+            <button key={item.id} type="button" onClick={item.onClick} aria-current={item.active ? 'page' : undefined} className={`${item.active ? 'is-active' : ''} ${item.raised ? 'is-raised' : ''}`}>
+              {item.raised ? <span className="raised-icon"><Icon /></span> : <Icon />}
+              <span>{item.label}</span>
+            </button>
+          )
+        })}
+        <button type="button" onClick={() => setMobileNavOpen(true)} aria-label="Open navigation" className={mobileNavOpen ? 'is-active' : ''}>
+          <MenuIcon />
+          <span aria-hidden="true">More</span>
+        </button>
+      </nav>
+
       {docsEverOpened && <Suspense fallback={null}><DocumentsDrawer open={docsOpen} onClose={() => setDocsOpen(false)} /></Suspense>}
       <MyProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
     </div>
   )
 }
 
+function NavLink({ item, active, collapsed, onClick }: { item: NavItem; active: boolean; collapsed: boolean; onClick: () => void }) {
+  const Icon = item.icon
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={collapsed ? item.label : undefined}
+      aria-current={active ? 'page' : undefined}
+      className={`sidebar-nav-item ${active ? 'is-active' : ''}`}
+    >
+      <Icon />
+      <span className="sidebar-nav-label">{item.label}</span>
+    </button>
+  )
+}
 
 function SidebarBrand() {
-  const shortName = useAppStore(s => s.settings.shortName)
-  const companyName = useAppStore(s => s.settings.companyName)
-  const words = (shortName || companyName || BRAND.companyName).trim()
-  const secondLine = companyName && shortName && companyName.toUpperCase().startsWith(shortName.toUpperCase()) ? companyName.slice(shortName.length).trim() : ''
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-      <BrandLogo variant="mark" className="sidebar-logo h-11 w-11 shrink-0" priority />
-      <div className="min-w-0 leading-tight">
-        <div className="truncate text-[15px] font-extrabold tracking-wide text-white">{words}</div>
-        {secondLine && <div className="truncate text-[10px] font-bold tracking-[0.22em] text-cargo-300">{secondLine}</div>}
-      </div>
-    </div>
-  )
+  return <span className="side-logo-tile"><BrandLogo className="side-logo-img" priority /></span>
 }
 
 function RouteAccessDenied({ onDashboard }: { onDashboard: () => void }) {
@@ -465,7 +513,7 @@ function ReceiptIcon() {
 function WalletIcon() {
   return <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" /></svg>
 }
-function ChartIcon({ className }: { className?: string }) {
+function ChartIcon({ className }: { className?: string } = {}) {
   return <svg className={className || 'size-4'} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
 }
 function StarIcon() {
@@ -493,3 +541,9 @@ function CloseIcon() {
   return <svg className="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
 }
 
+function SearchIcon() {
+  return <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+}
+function ArrowLeftIcon() {
+  return <svg className="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 12H5m6-7-7 7 7 7" /></svg>
+}

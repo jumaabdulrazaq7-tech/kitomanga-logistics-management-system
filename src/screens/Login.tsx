@@ -47,109 +47,146 @@ export default function Login() {
   }
 
   return (
-    <main className="login-page safe-area-page">
-      <section className="login-card" aria-label={`${BRAND.companyName} staff sign in`}>
-        <div className="login-brand-panel">
-          <div className="login-brand-content">
-            <div className="login-logo-stage">
-              <BrandLogo className="login-logo" priority />
+    <main className="hc-login">
+      <LoginScene />
+      <div className="hc-login-lang"><LanguageSwitch tone="dark" /></div>
+      <div className="hc-login-center">
+        <div className="hc-login-logo"><BrandLogo priority /></div>
+        <p className="hc-login-tagline">Reliable cargo solutions between Dubai and Tanzania</p>
+        <section className="hc-login-card login-form-heading" aria-label={`${BRAND.companyName} staff sign in`}>
+          <h2>Welcome Back</h2>
+          <p>Sign in to continue to your {BRAND.shortName} workspace.</p>
+
+        <form onSubmit={handleSubmit} className="login-form">
+          {error && (
+            <div role="alert" className="login-alert">
+              <AlertIcon />
+              <span>{error}</span>
             </div>
-            <div className="login-brand-copy">
-              <span className="login-eyebrow"><span /> Logistics Management System</span>
-              <h1>Reliable cargo solutions between Dubai and Tanzania</h1>
-              <p className="login-desktop-copy">One workspace for shipments, customers, warehouse, invoicing and finance at {BRAND.companyName}.</p>
-              <p className="login-mobile-copy">Manage cargo operations from anywhere.</p>
-              <ul className="login-service-list" aria-label="Services">
-                <li>Air Freight</li>
-                <li>Sea Freight</li>
-                <li>Cargo Consolidation</li>
-                <li>Warehousing</li>
-              </ul>
+          )}
+
+          <div className="login-field">
+            <label htmlFor="login-identifier">Email or Username</label>
+            <div className="login-input-wrap">
+              <UserIcon />
+              <input
+                id="login-identifier"
+                value={identifier}
+                onChange={event => setIdentifier(event.target.value)}
+                placeholder="Enter your email or username"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                disabled={loading}
+              />
             </div>
           </div>
-        </div>
 
-        <div className="login-form-panel">
-          <div className="login-form-wrap">
-            <div className="login-form-heading">
-              <div className="mb-4 flex justify-end"><LanguageSwitch /></div>
-              <span className="login-kicker">Secure staff access</span>
-              <h2>Welcome Back</h2>
-              <p>Sign in to continue to your {BRAND.shortName} workspace.</p>
-            </div>
-
-            <form onSubmit={handleSubmit} className="login-form">
-              {error && (
-                <div role="alert" className="login-alert">
-                  <AlertIcon />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              <div className="login-field">
-                <label htmlFor="login-identifier">Email or Username</label>
-                <div className="login-input-wrap">
-                  <UserIcon />
-                  <input
-                    id="login-identifier"
-                    value={identifier}
-                    onChange={event => setIdentifier(event.target.value)}
-                    placeholder="Enter your email or username"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    disabled={loading}
-                  />
-                </div>
-              </div>
-
-              <div className="login-field">
-                <label htmlFor="login-password">Password</label>
-                <div className="login-input-wrap">
-                  <LockIcon />
-                  <input
-                    id="login-password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={event => setPassword(event.target.value)}
-                    placeholder="Enter your password"
-                    autoComplete="current-password"
-                    disabled={loading}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(value => !value)}
-                    className="login-password-toggle"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="login-options">
-                <label className="remember-control">
-                  <input type="checkbox" checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} />
-                  <span>Remember me</span>
-                </label>
-                <button type="button" onClick={handleForgotPassword} disabled={resetLoading || loading} className="forgot-link">
-                  {resetLoading ? 'Sending...' : 'Forgot password?'}
-                </button>
-              </div>
-
-              <button type="submit" disabled={loading} className="login-submit">
-                {loading && <span className="button-spinner" aria-hidden="true" />}
-                {loading ? 'Signing In...' : 'Sign In'}
-                {!loading && <ArrowRightIcon />}
+          <div className="login-field">
+            <label htmlFor="login-password">Password</label>
+            <div className="login-input-wrap">
+              <LockIcon />
+              <input
+                id="login-password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={event => setPassword(event.target.value)}
+                placeholder="Enter your password"
+                autoComplete="current-password"
+                disabled={loading}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(value => !value)}
+                className="login-password-toggle"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOffIcon /> : <EyeIcon />}
               </button>
-
-              <p className="login-admin-note"><ShieldIcon /> Staff accounts are created and managed by your system administrator.</p>
-            </form>
+            </div>
           </div>
-          <p className="login-copyright">© {new Date().getFullYear()} {BRAND.companyName}. Secure internal workspace.</p>
+
+          <div className="login-options">
+            <label className="remember-control">
+              <input type="checkbox" checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} />
+              <span>Remember me</span>
+            </label>
+            <button type="button" onClick={handleForgotPassword} disabled={resetLoading || loading} className="forgot-link">
+              {resetLoading ? 'Sending...' : 'Forgot password?'}
+            </button>
+          </div>
+
+          <button type="submit" disabled={loading} className="login-submit">
+            {loading && <span className="button-spinner" aria-hidden="true" />}
+            {loading ? 'Signing In...' : 'Sign In'}
+            {!loading && <ArrowRightIcon />}
+          </button>
+
+          <p className="login-admin-note"><ShieldIcon /> Staff accounts are created and managed by your system administrator.</p>
+        </form>
+        </section>
+        <div className="hc-login-lanes" aria-label="Services">
+          <span translate="no">DXB → DAR</span>
+          <span>Air Freight</span>
+          <span>Sea Freight</span>
+          <span>Warehousing</span>
         </div>
-      </section>
+        <p className="hc-login-copyright">© {new Date().getFullYear()} {BRAND.companyName}. Secure internal workspace.</p>
+      </div>
     </main>
+  )
+}
+
+// Decorative background: flight routes Dubai ⇄ Dar es Salaam with planes, clouds, and a ship at sea.
+const PLANE = 'M24 0c0-1.8-2.6-3-5.5-3L-15-2.6-21.5-9h-3.2L-20.6 0l-4.1 9h3.2L-15 2.6 18.5 3C21.4 3 24 1.8 24 0Z M7-2.8-5.5-20h-5l6.3 17.2ZM7 2.8-5.5 20h-5l6.3-17.2Z'
+
+function LoginScene() {
+  return (
+    <div className="hc-login-scene" aria-hidden="true">
+      <div className="cloud c1" /><div className="cloud c2" /><div className="cloud c3" />
+      <svg className="routes" viewBox="0 0 1200 380" preserveAspectRatio="xMidYMin meet">
+        <path id="kml-route-out" d="M120 318 Q600 -258 1080 318" fill="none" stroke="rgba(255,255,255,.28)" strokeWidth="2" strokeDasharray="2 10" strokeLinecap="round" />
+        <path id="kml-route-back" d="M1080 318 Q600 -170 120 318" fill="none" stroke="rgba(255,255,255,.14)" strokeWidth="2" strokeDasharray="2 10" strokeLinecap="round" />
+        <path className="route-draw" d="M120 318 Q600 -258 1080 318" fill="none" stroke="rgba(255,255,255,.55)" strokeWidth="2.5" strokeLinecap="round" pathLength={100} />
+        <Hub x={120} label="DUBAI" begin="0s" />
+        <Hub x={1080} label="DAR ES SALAAM" begin="1.2s" />
+        <g className="plane" fill="#fff" opacity="0">
+          <path d={PLANE} />
+          <animateMotion dur="9s" repeatCount="indefinite" rotate="auto"><mpath href="#kml-route-out" /></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.07;.93;1" dur="9s" repeatCount="indefinite" />
+        </g>
+        <g className="plane" fill="#fff" opacity="0" transform="scale(.7)">
+          <path d={PLANE} />
+          <animateMotion dur="14s" begin="4s" repeatCount="indefinite" rotate="auto"><mpath href="#kml-route-back" /></animateMotion>
+          <animate attributeName="opacity" values="0;.5;.5;0" keyTimes="0;.07;.93;1" dur="14s" begin="4s" repeatCount="indefinite" />
+        </g>
+      </svg>
+      <div className="sea">
+        <div className="ship">
+          <svg viewBox="0 0 130 56" width="130" height="56"><g fill="#fff">
+            <rect x="10" y="10" width="16" height="22" rx="1.5" opacity=".95" /><rect x="14" y="4" width="4" height="7" opacity=".8" />
+            <rect x="30" y="20" width="18" height="12" opacity=".75" /><rect x="50" y="20" width="18" height="12" opacity=".9" /><rect x="70" y="20" width="18" height="12" opacity=".7" /><rect x="90" y="20" width="16" height="12" opacity=".85" />
+            <rect x="40" y="9" width="18" height="10" opacity=".85" /><rect x="60" y="9" width="18" height="10" opacity=".65" /><rect x="80" y="9" width="16" height="10" opacity=".8" />
+            <path d="M0 33h128l-12 17H9Z" />
+          </g></svg>
+        </div>
+        <svg className="wave w1" viewBox="0 0 1440 80" preserveAspectRatio="none"><path d="M0 40c120-26 240-26 360 0s240 26 360 0 240-26 360 0 240 26 360 0v40H0Z" /></svg>
+        <svg className="wave w2" viewBox="0 0 1440 80" preserveAspectRatio="none"><path d="M0 46c120 22 240 22 360 0s240-22 360 0 240 22 360 0 240-22 360 0v34H0Z" /></svg>
+      </div>
+    </div>
+  )
+}
+
+function Hub({ x, label, begin }: { x: number; label: string; begin: string }) {
+  return (
+    <g>
+      <circle cx={x} cy="318" r="6" fill="#fff" />
+      <circle cx={x} cy="318" r="6" fill="none" stroke="#fff" strokeWidth="2">
+        <animate attributeName="r" values="6;22" dur="2.4s" begin={begin} repeatCount="indefinite" />
+        <animate attributeName="opacity" values=".8;0" dur="2.4s" begin={begin} repeatCount="indefinite" />
+      </circle>
+      <text x={x} y="358" textAnchor="middle">{label}</text>
+    </g>
   )
 }
 

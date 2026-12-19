@@ -34,18 +34,38 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
   const todayFx = exchangeRates.find(rate => rate.rateDate === rateDay)
   const applicableFx = findApplicableExchangeRate(exchangeRates, rateDay, settings.exchangeRatePolicy)
 
+  const canCreate = hasPermission(currentUser?.role, 'shipments.create', currentUser?.permissionsMode, currentUser?.permissions)
+  const firstName = (currentUser?.name || '').trim().split(/\s+/)[0]
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+  const actions = [
+    { key: 'search', label: 'Search Shipment', icon: <SearchIconSm />, onClick: () => onNavigate('shipments') },
+    { key: 'packing', label: 'Create Packing List', icon: <ListIcon />, onClick: () => onNavigate('packing-list') },
+    { key: 'scan', label: 'Scan Item', icon: <ScanIcon />, onClick: () => onNavigate('scan-item') },
+    { key: 'customers', label: 'Customers', icon: <UsersIcon />, onClick: () => onNavigate('customers') },
+    { key: 'storage', label: 'Storage', icon: <WarehouseIcon />, onClick: () => onNavigate('storage') },
+  ].filter(Boolean) as { key: string; label: string; icon: React.ReactNode; onClick: () => void }[]
+
   return (
-    <div className="app-page space-y-4 sm:space-y-6">
-      {/* Quick actions */}
-      <div>
-        <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-widest mb-3">Quick Actions</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <QuickAction icon={<PlusIcon />} label="Add Shipment" sub="Create new cargo entry" accent onClick={() => onNavigate('create-shipment')} />
-          <QuickAction icon={<SearchIconSm />} label="Search Shipment" sub="Find by tracking # or customer" onClick={() => onNavigate('shipments')} />
-          <QuickAction icon={<ReceiptIcon />} label="Record Payment" sub="Log payment against shipment" onClick={() => onNavigate('payments')} />
-          <QuickAction icon={<ListIcon />} label="Create Packing List" sub="Bundle shipments for dispatch" onClick={() => onNavigate('packing-list')} />
+    <div className="app-page space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-48 flex-1">
+          <h1 className="text-[22px] font-bold leading-tight text-ink"><span>{greeting}</span>{firstName && <>, <span translate="no">{firstName}</span></>}</h1>
+          <p className="mt-1 text-sm text-slate-500">Here is what is happening with your cargo today.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canCreate && <button onClick={() => onNavigate('create-shipment')} className="primary-button"><PlusIcon /> Add Shipment</button>}
+          {canSeeMoney && <button onClick={() => onNavigate('payments')} className="secondary-button"><ReceiptIcon /> Record Payment</button>}
         </div>
       </div>
+
+      {/* Quick actions */}
+      <section className="premium-card" aria-label="Quick Actions">
+        <div className="hc-card-head"><h2>Quick Actions</h2></div>
+        <div className="grid grid-cols-2 gap-2.5 p-3 sm:p-4 lg:grid-cols-3">
+          {actions.map(action => <button key={action.key} onClick={action.onClick} className="hc-action">{action.icon}{action.label}</button>)}
+        </div>
+      </section>
 
       <ShipmentDraftsPanel onNavigate={onNavigate} limit={3} />
 
@@ -58,17 +78,26 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
       </div>
 
       {/* KPI row */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard value={kpis.receivedToday} label="Received Today" trend={today} color="text-navy-600" bg="bg-navy-50" icon={<InboxIcon />} />
-        <KpiCard value={kpis.waitingDispatch} label="Awaiting Dispatch" trend="Needs attention" color="text-amber-600" bg="bg-amber-50" icon={<ClockIcon />} />
-        <KpiCard value={kpis.arrived} label="Arrived — Pending" trend="Ready / At port" color="text-emerald-600" bg="bg-emerald-50" icon={<AnchorIcon />} />
-        <KpiCard
-          value={kpis.outstandingCount}
-          label="Unpaid Shipments"
-          trend="Includes delivered cargo not yet paid for"
-          color="text-red-600" bg="bg-red-50" icon={<AlertIcon />}
-        />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard value={kpis.receivedToday} label="Received Today" trend={today} />
+        <KpiCard value={kpis.waitingDispatch} label="Awaiting Dispatch" trend="Needs attention" />
+        <KpiCard value={kpis.arrived} label="Arrived — Pending" trend="Ready / At port" />
+        <KpiCard value={kpis.outstandingCount} label="Unpaid Shipments" trend="Includes delivered cargo not yet paid for" alert={kpis.outstandingCount > 0} />
       </div>
+
+      {/* Shipment lifecycle counts — each tile opens the independent Shipments module pre-filtered to that status */}
+      <section className="premium-card">
+        <div className="hc-card-head"><h2>Shipments by Status</h2><button type="button" className="hc-link" onClick={() => onNavigate('shipments')}>View all →</button></div>
+        <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7" aria-label="Shipment lifecycle counts">
+          {STATUS_ORDER.map(status => (
+            <button key={status} type="button" onClick={() => onViewShipmentsByStatus ? onViewShipmentsByStatus(status) : onNavigate('shipments')} className="hc-pipe">
+              <span className="bar" style={{ background: PIPE_COLORS[status] }} />
+              <div className="n">{kpis.byStatus[status]}</div>
+              <div className="l">{STATUS_LABELS[status]}</div>
+            </button>
+          ))}
+        </div>
+      </section>
 
       {canSeeMoney && (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -81,7 +110,7 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
       {canSeeMoney && (kpis.topDebtors.length > 0 || kpis.waitingLong.length > 0) && (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div className="premium-card p-4">
-            <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-400">Customers who owe the most</h2>
+            <h2 className="text-[15px] font-semibold text-ink">Customers who owe the most</h2>
             {kpis.topDebtors.length === 0 ? <p className="mt-3 text-sm text-slate-500">No customer owes anything.</p> : (
               <ul className="mt-2 divide-y divide-slate-100">
                 {kpis.topDebtors.map(debtor => (
@@ -97,7 +126,7 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
             )}
           </div>
           <div className="premium-card p-4">
-            <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-400">Cargo waiting {LONG_WAIT_DAYS}+ days</h2>
+            <h2 className="text-[15px] font-semibold text-ink">Cargo waiting {LONG_WAIT_DAYS}+ days</h2>
             {kpis.waitingLong.length === 0 ? <p className="mt-3 text-sm text-slate-500">No cargo has been waiting that long.</p> : (
               <ul className="mt-2 max-h-72 divide-y divide-slate-100 overflow-y-auto">
                 {kpis.waitingLong.slice(0, 20).map(({ shipment, days }) => (
@@ -117,18 +146,6 @@ export default function Dashboard({ onNavigate, onViewShipmentsByStatus }: Props
         </div>
       )}
 
-      {/* Shipment lifecycle counts — each tile opens the independent Shipments module pre-filtered to that status */}
-      <div>
-        <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-widest mb-3">Shipments by Status</h2>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7" aria-label="Shipment lifecycle counts">
-          {STATUS_ORDER.map(status => (
-            <button key={status} type="button" onClick={() => onViewShipmentsByStatus ? onViewShipmentsByStatus(status) : onNavigate('shipments')} className="rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-slate-300 hover:bg-slate-50">
-              <div className="text-2xl font-bold text-slate-900">{kpis.byStatus[status]}</div>
-              <div className="mt-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">{STATUS_LABELS[status]}</div>
-            </button>
-          ))}
-        </div>
-      </div>
     </div>
   )
 }
@@ -147,40 +164,22 @@ function monthLabel(day: string): string {
 function MoneyCard({ title, amounts, empty, tone }: { title: string; amounts: AmountByCurrency; empty: string; tone: string }) {
   const lines = formatAmounts(amounts)
   return (
-    <div className="metric-card p-5">
-      <div className="text-sm font-medium text-slate-700">{title}</div>
+    <div className="metric-card hc-kpi">
+      <div className="k">{title}</div>
       {lines.length === 0
         ? <div className="mt-2 text-sm text-slate-400">{empty}</div>
         : <div className={`mt-1 space-y-0.5 text-xl font-bold tabular ${tone}`}>{lines.map(line => <div key={line}>{line}</div>)}</div>}
-      <div className="mt-1 text-xs text-slate-400">Each currency is shown on its own</div>
+      <div className="s">Each currency is shown on its own</div>
     </div>
   )
 }
 
-function QuickAction({ icon, label, sub, accent, onClick }: { icon: React.ReactNode; label: string; sub: string; accent?: boolean; onClick: () => void }) {
+function KpiCard({ value, label, trend, alert }: { value: string | number; label: string; trend: string; alert?: boolean }) {
   return (
-    <button onClick={onClick} className={`premium-card premium-card-hover flex items-center gap-3 p-4 text-left active:translate-y-0 ${accent ? 'border-transparent text-white' : ''}`}
-      style={accent ? { background: 'var(--kml-primary)' } : undefined}>
-      <div className={`rounded-xl p-2.5 ${accent ? 'bg-white/15 text-white' : 'bg-navy-50 text-navy-600'}`}>{icon}</div>
-      <div>
-        <div className={`font-semibold text-sm ${accent ? 'text-white' : 'text-slate-800'}`}>{label}</div>
-        <div className={`mt-0.5 text-xs ${accent ? 'text-white/75' : 'text-slate-400'}`}>{sub}</div>
-      </div>
-    </button>
-  )
-}
-
-function KpiCard({ value, label, trend, color, bg, icon }: { value: string | number; label: string; trend: string; color: string; bg: string; icon: React.ReactNode }) {
-  return (
-    <div className="metric-card p-5">
-      <div className="flex items-start justify-between">
-        <div>
-          <div className={`text-2xl font-bold tabular ${color}`}>{value}</div>
-          <div className="text-sm font-medium text-slate-700 mt-0.5">{label}</div>
-          <div className="text-xs text-slate-400 mt-1">{trend}</div>
-        </div>
-        <div className={`p-2 rounded-lg ${bg} ${color}`}>{icon}</div>
-      </div>
+    <div className="metric-card hc-kpi">
+      <div className="k">{label}</div>
+      <div className={`v ${alert ? 'text-red-600' : 'text-ink'}`}>{value}</div>
+      <div className="s">{trend}</div>
     </div>
   )
 }
@@ -189,7 +188,21 @@ const PlusIcon = () => <svg className="size-4" fill="none" stroke="currentColor"
 const SearchIconSm = ({ className = 'size-4' }: { className?: string }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
 const ReceiptIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
 const ListIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>
-const InboxIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" /></svg>
-const ClockIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-const AnchorIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-const AlertIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
+const ScanIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7V5a1 1 0 011-1h2m10 0h2a1 1 0 011 1v2M4 17v2a1 1 0 001 1h2m10 0h2a1 1 0 001-1v-2M8 8h3v3H8V8zm5 0h3v3h-3V8zm-5 5h3v3H8v-3zm5 0h1m2 0h1v3h-3v-1" /></svg>
+const UsersIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
+const WarehouseIcon = () => <svg className="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 21V10l9-6 9 6v11M3 21h18M9 21v-6a3 3 0 016 0v6" /></svg>
+const PIPE_COLORS: Record<ShipmentStatus, string> = {
+  CREATED: '#94a3b8',
+  RECEIVED: '#2463b8',
+  PROCESSING: '#4f46e5',
+  READY_FOR_PACKING: '#ca8a04',
+  PACKED: '#6a48b8',
+  DISPATCHED: '#ea580c',
+  ON_TRANSIT: '#1f6f95',
+  IN_CUSTOMS: '#a2561a',
+  CUSTOMS_CLEARED: '#9333ea',
+  ARRIVED: '#16777a',
+  READY_FOR_DELIVERY: '#0d9488',
+  OUT_FOR_DELIVERY: '#0891b2',
+  DELIVERED: '#1d8a55',
+}

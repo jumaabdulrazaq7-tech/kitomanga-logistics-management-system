@@ -6,6 +6,21 @@
  * uses {} in order, or {1}, {2}… to reorder. See ./index.ts.
  */
 export const SW_EXACT: Record<string, string> = {
+  // Horse Cargo style layout: grouped menu, phone bottom bar, dashboard greeting.
+  "Cargo Operations": "Shughuli za Mizigo",
+  "Sales": "Mauzo",
+  "Administration": "Utawala",
+  "Home": "Nyumbani",
+  "Scan": "Skani",
+  "More": "Zaidi",
+  "Main navigation": "Menyu kuu",
+  "Quick navigation": "Menyu ya haraka",
+  "Search shipments": "Tafuta mizigo",
+  "Good morning": "Habari za asubuhi",
+  "Good afternoon": "Habari za mchana",
+  "Good evening": "Habari za jioni",
+  "Here is what is happening with your cargo today.": "Haya ndiyo yanayoendelea na mizigo yako leo.",
+  "View all →": "Ona yote →",
   "Customers": "Wateja",
   "Item Details": "Maelezo ya Bidhaa",
   "Documents": "Nyaraka",
