@@ -93,6 +93,7 @@ try {
     if (/tcast/i.test(text)) throw new Error('TCAST text found on login page')
     if (!text.includes('KITOMANGA')) throw new Error('KITOMANGA not shown')
     if (!(await page.title()).includes('KITOMANGA')) throw new Error(`title: ${await page.title()}`)
+    await page.waitForTimeout(1800) // let the sign-in entrance animation finish
     await shot(page, '01-login-desktop')
   })
 
@@ -111,7 +112,20 @@ try {
     await shot(page, '02-dashboard-desktop')
   })
 
-  const nav = async label => { await page.locator('aside').getByRole('button', { name: label, exact: true }).click(); await page.waitForTimeout(600) }
+  // The sidebar groups screens like the Horse Cargo app (one group open at a time),
+  // so open the group that holds the screen first.
+  const navItem = async label => {
+    const aside = page.locator('aside')
+    const item = aside.getByRole('button', { name: label, exact: true })
+    if (!(await item.isVisible())) {
+      for (const toggle of await aside.locator('.menu-group-toggle').all()) {
+        if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+        if (await item.isVisible()) break
+      }
+    }
+    return item
+  }
+  const nav = async label => { await (await navItem(label)).click(); await page.waitForTimeout(600) }
 
   await step('shipments list shows server-assigned KML-SHP numbers', async () => {
     await nav('Shipments')
@@ -490,7 +504,7 @@ try {
     await backend.q("select set_config('app.status_transition_authorized', 'true', false)")
     await backend.q("update public.shipments set status = 'ON_TRANSIT' where id = $1", [first.id])
     await page.reload()
-    await page.locator('aside').getByRole('button', { name: 'Shipments', exact: true }).waitFor({ timeout: 15000 })
+    await page.locator('aside').waitFor({ timeout: 15000 })
     await openShipment('0001')
     await page.getByTestId('timeline-status-button').getByText('On Transit to Tanzania').waitFor()
     await page.getByTestId('timeline-status-button').click()
@@ -627,7 +641,7 @@ try {
     await nav('Dashboard')
     await page.getByText('Owed by customers').waitFor()
     const text = await page.locator('main').innerText()
-    if (!/Collected today/.test(text) || !/Unpaid Shipments/.test(text)) throw new Error('money cards missing')
+    if (!/Collected today/i.test(text) || !/Unpaid Shipments/i.test(text)) throw new Error('money cards missing')
     await shot(page, '13-dashboard-money')
   })
 
@@ -764,25 +778,25 @@ try {
       })
       texts.forEach(text => seen.add(text))
     }
-    await page.locator('.desktop-topbar').getByRole('button', { name: 'SW', exact: true }).click()
-    await page.locator('aside').getByRole('button', { name: 'Mizigo', exact: true }).waitFor()
+    await page.locator('aside').getByRole('button', { name: 'SW', exact: true }).click()
+    await (await navItem('Mizigo')).waitFor()
     const screens = [['Dashibodi', 'dashboard'], ['Mizigo', 'shipments'], ['Wateja', 'customers'], ['Orodha za Upakiaji', 'packing'], ['Ghala', 'storage'], ['Malipo', 'payments'], ['Matumizi', 'expenses'], ['Ripoti za Fedha', 'reports'], ['Usimamizi wa Wafanyakazi', 'staff'], ['Mipangilio ya Kampuni', 'settings']]
     for (const [label, name] of screens) {
-      await page.locator('aside').getByRole('button', { name: label, exact: true }).click()
-      await page.waitForTimeout(700)
+      await nav(label)
+      await page.waitForTimeout(100)
       await collect()
       await shot(page, `21-sw-${name}`)
     }
-    await page.locator('aside').getByRole('button', { name: 'Mizigo', exact: true }).click()
+    await nav('Mizigo')
     await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
     await page.getByRole('button', { name: 'Hariri Mzigo' }).waitFor()
     await page.waitForTimeout(500)
     await collect()
     await shot(page, '21-sw-shipment-detail')
     fs.writeFileSync(path.join(outDir, 'sw-visible-text.txt'), [...seen].sort().join('\n'))
-    await page.locator('.desktop-topbar').getByRole('button', { name: 'EN', exact: true }).click()
+    await page.locator('aside').getByRole('button', { name: 'EN', exact: true }).click()
     await page.getByRole('button', { name: 'Edit Shipment' }).waitFor()
-    await page.locator('aside').getByRole('button', { name: 'Shipments', exact: true }).waitFor()
+    await (await navItem('Shipments')).waitFor()
     const leftover = await page.locator('aside').innerText()
     if (/Mizigo|Wateja|Malipo/.test(leftover)) throw new Error('Kiswahili text left after switching back to English')
   })
@@ -819,6 +833,7 @@ try {
   await step('login page fits a phone screen', async () => {
     await loginMobile.goto(`http://localhost:${PORT}/`)
     await loginMobile.getByRole('heading', { name: 'Welcome Back' }).waitFor()
+    await loginMobile.waitForTimeout(1800)
     await loginMobile.screenshot({ path: path.join(outDir, '15-login-mobile.png'), fullPage: true })
     const overflow = await loginMobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     if (overflow > 1) throw new Error(`overflow ${overflow}px`)
@@ -828,6 +843,7 @@ try {
     await loginMobile.getByRole('heading', { name: 'Karibu Tena' }).waitFor()
     await loginMobile.reload()
     await loginMobile.getByRole('heading', { name: 'Karibu Tena' }).waitFor()
+    await loginMobile.waitForTimeout(1800)
     await loginMobile.screenshot({ path: path.join(outDir, '21-sw-login-mobile.png'), fullPage: true })
     const overflow = await loginMobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     if (overflow > 1) throw new Error(`overflow ${overflow}px`)
