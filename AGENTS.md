@@ -19,6 +19,10 @@ Storage, Edge Functions). See README.md for setup.
   `supabase_migrations.schema_migrations` (see existing migrations).
 - Use double quotes for strings containing apostrophes; export components as
   default exports.
+- The UI is written in English and shown in Kiswahili through
+  `src/i18n/sw.ts` (exact English text -> Kiswahili, plus `{}` patterns). When
+  you add or change on-screen text, add its Kiswahili there. Mark customer
+  data that must never be translated with `translate="no"`.
 
 ## Checks
 

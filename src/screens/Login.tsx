@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import { useAuthStore } from '../store/useAuthStore'
 import BrandLogo from '../components/BrandLogo'
 import { BRAND } from '../config/brand'
+import LanguageSwitch from '../components/LanguageSwitch'
 
 export default function Login() {
   const login = useAuthStore(state => state.login)
@@ -71,6 +72,7 @@ export default function Login() {
         <div className="login-form-panel">
           <div className="login-form-wrap">
             <div className="login-form-heading">
+              <div className="mb-4 flex justify-end"><LanguageSwitch /></div>
               <span className="login-kicker">Secure staff access</span>
               <h2>Welcome Back</h2>
               <p>Sign in to continue to your {BRAND.shortName} workspace.</p>

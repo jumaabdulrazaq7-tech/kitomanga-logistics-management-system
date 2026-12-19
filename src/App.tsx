@@ -11,6 +11,7 @@ import RequiredPasswordChange from './screens/RequiredPasswordChange'
 import { useLocalStorage } from './lib/useLocalStorage'
 import Avatar from './components/Avatar'
 import MyProfileModal from './components/MyProfileModal'
+import LanguageSwitch from './components/LanguageSwitch'
 import { BRAND } from './config/brand.ts'
 import { applyBrandTheme } from './lib/theme'
 import { hasPermission, type PermissionCode } from './lib/permissions'
@@ -318,6 +319,9 @@ export default function App() {
         </nav>
 
         {/* User footer */}
+        <div className="border-t border-white/[0.07] px-3 pt-3 lg:hidden">
+          <LanguageSwitch tone="dark" />
+        </div>
         <div className={`border-t border-white/[0.07] px-3 py-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
             <div className="flex items-center gap-2.5">
               <button onClick={() => setProfileOpen(true)} aria-label="My Profile" title="My Profile" className="rounded-full">
@@ -362,6 +366,7 @@ export default function App() {
           <button onClick={() => navigate('public-tracking')} className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-50 transition-colors">
             <ExternalIcon /> Public Portal
           </button>
+          <LanguageSwitch />
           <div className="h-5 w-px bg-slate-200" />
           <div className="flex items-center gap-2">
             <div className="text-right">
