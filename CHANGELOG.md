@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Kiswahili and English
+- An SW / EN switch (top bar, side menu on phones, login page and public
+  tracking page) shows the whole app in Kiswahili or English. The choice is
+  remembered on each device; English stays the default.
+- Menus, buttons, forms, tables, messages, statuses and error texts are
+  translated from `src/i18n/sw.ts`. Customer data is shown as entered.
+  Printed documents (invoice, receipt, label, packing list, statement) and
+  messages sent to customers stay in English.
+
 ### Combined invoice shows the cargo, kg and rate of each shipment
 - Each shipment on a combined invoice now lists its cargo description, mode
   and route, every cargo item with its quantity (and price per piece where

@@ -28,6 +28,7 @@ import { shipmentFinancialSummary } from '../lib/accounting'
 import { shipmentWhatsappMessage, whatsappLink } from '../lib/whatsapp'
 import DeliveryConfirmationCard from '../components/DeliveryConfirmationCard'
 import { hasPermission } from '../lib/permissions'
+import { tr } from '../i18n'
 
 interface Props { shipmentId: string; onNavigate: (s: Screen, id?: string) => void }
 
@@ -682,13 +683,13 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
                           )}
                           {p.status === 'POSTED' && canUser(currentUser, 'payment.refund') && (
                             <button onClick={async () => {
-                              const reason = window.prompt('Reason for refunding this payment? (money must have actually been returned to the customer)')
+                              const reason = window.prompt(tr('Reason for refunding this payment? (money must have actually been returned to the customer)'))
                               if (!reason || !reason.trim()) return
                               try { await refundPayment(p.id, reason); toast.success('Payment refunded.') } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed to refund payment.') }
                             }} className="min-h-11 rounded px-2 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 sm:min-h-0 sm:py-1 sm:opacity-0 sm:group-hover:opacity-100">Refund</button>
                           )}
                           {p.status !== 'POSTED' && p.status !== 'REFUNDED' && p.status !== 'VOIDED' && (
-                            <button onClick={async () => { if (confirm('Delete this payment record?')) { try { await deletePayment(p.id); toast.success('Payment removed') } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed to remove payment.') } } }} className="flex size-11 items-center justify-center rounded text-slate-400 transition-all hover:bg-red-50 hover:text-red-500 sm:size-auto sm:p-1 sm:opacity-0 sm:group-hover:opacity-100">
+                            <button onClick={async () => { if (confirm(tr('Delete this payment record?'))) { try { await deletePayment(p.id); toast.success('Payment removed') } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed to remove payment.') } } }} className="flex size-11 items-center justify-center rounded text-slate-400 transition-all hover:bg-red-50 hover:text-red-500 sm:size-auto sm:p-1 sm:opacity-0 sm:group-hover:opacity-100">
                               <TrashIconSm />
                             </button>
                           )}
@@ -725,7 +726,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
                 const isCurrent = state === 'current'
                 const isDone = state === 'complete'
                 return (
-                  <div key={s} className={`flex-1 min-w-[60px] text-center text-[10px] py-1 rounded font-medium transition-colors ${isCurrent ? 'text-white' : isDone ? 'bg-navy-100 text-navy-700' : 'bg-slate-100 text-slate-400'}`}
+                  <div key={s} className={`flex-1 min-w-[60px] px-1 text-center text-[10px] py-1 rounded font-medium [overflow-wrap:anywhere] transition-colors ${isCurrent ? 'text-white' : isDone ? 'bg-navy-100 text-navy-700' : 'bg-slate-100 text-slate-400'}`}
                     style={isCurrent ? { backgroundColor: 'var(--kml-navy)' } : undefined}>
                     {shipmentStatusLabel(s)}
                   </div>

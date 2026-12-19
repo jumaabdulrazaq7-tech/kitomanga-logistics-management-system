@@ -749,6 +749,44 @@ try {
     await shot(page, '15-activity-log')
   })
 
+  await step('Kiswahili switch translates every screen and English comes back', async () => {
+    const seen = new Set()
+    const collect = async () => {
+      const texts = await page.evaluate(() => {
+        const out = []
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const text = node.nodeValue.trim()
+          if (text && /[A-Za-z]{3}/.test(text) && node.parentElement?.offsetParent !== null) out.push(text)
+        }
+        for (const el of document.querySelectorAll('[placeholder],[title],[aria-label]')) for (const name of ['placeholder', 'title', 'aria-label']) { const v = el.getAttribute(name); if (v && /[A-Za-z]{3}/.test(v)) out.push(`@${name}: ${v}`) }
+        return out
+      })
+      texts.forEach(text => seen.add(text))
+    }
+    await page.locator('.desktop-topbar').getByRole('button', { name: 'SW', exact: true }).click()
+    await page.locator('aside').getByRole('button', { name: 'Mizigo', exact: true }).waitFor()
+    const screens = [['Dashibodi', 'dashboard'], ['Mizigo', 'shipments'], ['Wateja', 'customers'], ['Orodha za Upakiaji', 'packing'], ['Ghala', 'storage'], ['Malipo', 'payments'], ['Matumizi', 'expenses'], ['Ripoti za Fedha', 'reports'], ['Usimamizi wa Wafanyakazi', 'staff'], ['Mipangilio ya Kampuni', 'settings']]
+    for (const [label, name] of screens) {
+      await page.locator('aside').getByRole('button', { name: label, exact: true }).click()
+      await page.waitForTimeout(700)
+      await collect()
+      await shot(page, `21-sw-${name}`)
+    }
+    await page.locator('aside').getByRole('button', { name: 'Mizigo', exact: true }).click()
+    await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
+    await page.getByRole('button', { name: 'Hariri Mzigo' }).waitFor()
+    await page.waitForTimeout(500)
+    await collect()
+    await shot(page, '21-sw-shipment-detail')
+    fs.writeFileSync(path.join(outDir, 'sw-visible-text.txt'), [...seen].sort().join('\n'))
+    await page.locator('.desktop-topbar').getByRole('button', { name: 'EN', exact: true }).click()
+    await page.getByRole('button', { name: 'Edit Shipment' }).waitFor()
+    await page.locator('aside').getByRole('button', { name: 'Shipments', exact: true }).waitFor()
+    const leftover = await page.locator('aside').innerText()
+    if (/Mizigo|Wateja|Malipo/.test(leftover)) throw new Error('Kiswahili text left after switching back to English')
+  })
+
   await step('collapsed sidebar shows the logo mark', async () => {
     await page.getByRole('button', { name: 'Collapse navigation' }).click()
     await page.waitForTimeout(400)
@@ -782,6 +820,15 @@ try {
     await loginMobile.goto(`http://localhost:${PORT}/`)
     await loginMobile.getByRole('heading', { name: 'Welcome Back' }).waitFor()
     await loginMobile.screenshot({ path: path.join(outDir, '15-login-mobile.png'), fullPage: true })
+    const overflow = await loginMobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    if (overflow > 1) throw new Error(`overflow ${overflow}px`)
+  })
+  await step('login page can be switched to Kiswahili and remembers it', async () => {
+    await loginMobile.getByRole('button', { name: 'SW', exact: true }).click()
+    await loginMobile.getByRole('heading', { name: 'Karibu Tena' }).waitFor()
+    await loginMobile.reload()
+    await loginMobile.getByRole('heading', { name: 'Karibu Tena' }).waitFor()
+    await loginMobile.screenshot({ path: path.join(outDir, '21-sw-login-mobile.png'), fullPage: true })
     const overflow = await loginMobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     if (overflow > 1) throw new Error(`overflow ${overflow}px`)
   })

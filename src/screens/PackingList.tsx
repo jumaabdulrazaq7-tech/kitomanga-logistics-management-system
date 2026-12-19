@@ -22,6 +22,7 @@ import {
 import { useAppStore } from '../store/useAppStore'
 import { canUser, useAuthStore } from '../store/useAuthStore'
 import { STATUS_ORDER } from '../types'
+import { tr } from '../i18n'
 
 interface Props { onNavigate: (screen: Screen, id?: string) => void }
 
@@ -114,7 +115,7 @@ export default function PackingList({ onNavigate }: Props) {
   }
 
   async function removeAllocation(allocationId: string) {
-    if (!confirm('Remove this item quantity from the box? The original Shipment Item will not change.')) return
+    if (!confirm(tr('Remove this item quantity from the box? The original Shipment Item will not change.'))) return
     try { await removePackingAllocation(allocationId); toast.success('Item removed from the box.') }
     catch (error) { toast.error(error instanceof Error ? error.message : 'Item could not be removed.') }
   }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAppStore } from '../store/useAppStore'
 import BrandLogo from '../components/BrandLogo'
+import LanguageSwitch from '../components/LanguageSwitch'
 import { shipmentStatusLabel, STATUS_MILESTONES, STATUS_ORDER } from '../types'
 import type { ShipmentStatus } from '../types'
 import type { Screen } from '../App'
@@ -50,7 +51,7 @@ export default function PublicTracking({ shipmentId, onNavigate }: Props) {
   useEffect(() => { if (initialTracking) { setQuery(initialTracking); void search(initialTracking) } }, [initialTracking])
 
   return <div className="min-h-screen bg-slate-100">
-    <header className="border-b border-white/10 bg-navy-950"><div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4"><div className="flex items-center gap-3"><div className="flex h-10 items-center rounded-lg bg-white px-2"><BrandLogo className="h-8" priority /></div><div><div className="text-sm font-bold tracking-wide text-white">{settings.companyName}</div><div className="text-[10px] text-navy-200/70">Secure Shipment Tracking</div></div></div>{onNavigate && <button onClick={() => onNavigate('dashboard')} className="min-h-11 rounded-lg px-3 text-xs font-semibold text-navy-100 hover:bg-white/10">Staff Portal</button>}</div></header>
+    <header className="border-b border-white/10 bg-navy-950"><div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4"><div className="flex items-center gap-3"><div className="flex h-10 items-center rounded-lg bg-white px-2"><BrandLogo className="h-8" priority /></div><div><div className="text-sm font-bold tracking-wide text-white">{settings.companyName}</div><div className="text-[10px] text-navy-200/70">Secure Shipment Tracking</div></div></div><div className="flex items-center gap-2"><LanguageSwitch tone="dark" />{onNavigate && <button onClick={() => onNavigate('dashboard')} className="min-h-11 rounded-lg px-3 text-xs font-semibold text-navy-100 hover:bg-white/10">Staff Portal</button>}</div></div></header>
     <section className="bg-navy-900 px-4 py-10"><div className="mx-auto max-w-2xl"><div className="text-center"><div className="text-xs font-bold uppercase tracking-[0.18em] text-cargo-300">{settings.defaultOrigin} to {settings.defaultDestinationCountry}</div><h1 className="mt-2 text-2xl font-bold text-white">Track Your Shipment</h1><p className="mt-2 text-sm text-slate-300">Enter the tracking number shown on your cargo receipt.</p></div><form onSubmit={event => { event.preventDefault(); void search(query) }} className="mt-6 grid gap-2 sm:grid-cols-[1fr_auto]"><input value={query} onChange={event => { setQuery(event.target.value); setSearched(false); setFound(null); setError('') }} placeholder={`${settings.trackingPrefix || "KML-SHP"}-20261201-0001`} className="min-h-12 rounded-xl border border-white/10 bg-navy-950 px-4 font-mono text-base text-white outline-none ring-navy-400 placeholder:text-slate-500 focus:ring-2" /><button disabled={loading || !query.trim()} className="min-h-12 rounded-xl bg-cargo-500 px-7 text-sm font-bold text-white disabled:opacity-50">{loading ? 'Tracking…' : 'Track Cargo'}</button></form></div></section>
     <main className="mx-auto max-w-4xl px-4 py-8">
       {error && <Message title="Tracking unavailable" text={error} danger />}
