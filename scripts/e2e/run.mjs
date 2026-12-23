@@ -133,6 +133,34 @@ try {
     await shot(page, '03-shipments')
   })
 
+  await step('quick views choose which shipments are listed', async () => {
+    const views = page.getByRole('group', { name: 'Choose which shipments to view' })
+    const rows = page.locator('tbody tr').filter({ hasText: /KML-SHP-/ })
+    for (const label of ['In progress', 'Not fully paid', 'Paid', 'Arrived', 'On Hold', 'All']) {
+      const button = views.getByRole('button', { name: new RegExp(`^${label}`) })
+      await button.click()
+      if (await button.getAttribute('aria-pressed') !== 'true') throw new Error(`${label} is not selected`)
+      const count = Number((await button.innerText()).match(/\d+/)[0])
+      if (await rows.count() !== Math.min(count, 50)) throw new Error(`${label} says ${count} but lists ${await rows.count()}`)
+      if (label === 'Not fully paid') { await page.waitForTimeout(300); await shot(page, '03b-shipments-view') }
+    }
+  })
+
+  await step('shipments can be sorted newest, oldest or by customer', async () => {
+    const sort = page.getByLabel('Sort shipments')
+    if (await sort.inputValue() !== 'newest') throw new Error('default order is not newest first')
+    const listed = () => page.locator('tbody tr td:first-child').allInnerTexts()
+    const newest = await listed()
+    await sort.selectOption('oldest')
+    const oldest = await listed()
+    if (newest.length < 2 || oldest.join() !== [...newest].reverse().join()) throw new Error(`newest: ${newest} / oldest: ${oldest}`)
+    await shot(page, '03c-shipments-oldest-first')
+    await sort.selectOption('customer-asc')
+    const names = await page.locator('tbody tr td:nth-child(2)').allInnerTexts()
+    if (names.join() !== [...names].sort().join()) throw new Error(`customer order: ${names}`)
+    await sort.selectOption('newest')
+  })
+
   await step('shipment detail opens with items and payment', async () => {
     await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
     await page.waitForTimeout(800)
@@ -821,6 +849,16 @@ try {
       if (overflow > 1) throw new Error(`overflow ${overflow}px`)
     })
   }
+
+  await step('shipment quick views fit on a phone', async () => {
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await nav('Shipments')
+    await page.getByRole('group', { name: 'Choose which shipments to view' }).getByRole('button', { name: /^Arrived/ }).click()
+    await page.waitForTimeout(300)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    await shot(page, '13-shipments-mobile')
+    if (overflow > 1) throw new Error(`overflow ${overflow}px`)
+  })
 
   await step('mobile navigation drawer opens', async () => {
     await page.getByRole('button', { name: 'Open navigation' }).click()
