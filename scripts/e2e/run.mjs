@@ -146,6 +146,21 @@ try {
     }
   })
 
+  await step('shipments can be sorted newest, oldest or by customer', async () => {
+    const sort = page.getByLabel('Sort shipments')
+    if (await sort.inputValue() !== 'newest') throw new Error('default order is not newest first')
+    const listed = () => page.locator('tbody tr td:first-child').allInnerTexts()
+    const newest = await listed()
+    await sort.selectOption('oldest')
+    const oldest = await listed()
+    if (newest.length < 2 || oldest.join() !== [...newest].reverse().join()) throw new Error(`newest: ${newest} / oldest: ${oldest}`)
+    await shot(page, '03c-shipments-oldest-first')
+    await sort.selectOption('customer-asc')
+    const names = await page.locator('tbody tr td:nth-child(2)').allInnerTexts()
+    if (names.join() !== [...names].sort().join()) throw new Error(`customer order: ${names}`)
+    await sort.selectOption('newest')
+  })
+
   await step('shipment detail opens with items and payment', async () => {
     await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
     await page.waitForTimeout(800)

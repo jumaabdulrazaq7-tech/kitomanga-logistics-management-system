@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Choose the order of shipments
+- The Shipments screen can be sorted newest first (default), oldest first, or
+  by customer A–Z / Z–A. The order follows the shipment date, applies across
+  all pages and to the Excel (CSV) download, and is remembered on each device.
+
 ### Choose which shipments to view
 - The Shipments screen has quick views: All, In progress, Not fully paid,
   Paid, Arrived and On Hold, each with its count. They work together with the

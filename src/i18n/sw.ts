@@ -6,7 +6,10 @@
  * uses {} in order, or {1}, {2}… to reorder. See ./index.ts.
  */
 export const SW_EXACT: Record<string, string> = {
-  // Quick views on the Shipments screen.
+  // Sort order and quick views on the Shipments screen.
+  "Sort shipments": "Panga mizigo",
+  "Customer A–Z": "Mteja A–Z",
+  "Customer Z–A": "Mteja Z–A",
   "In progress": "Inayoendelea",
   "Not fully paid": "Haijalipwa yote",
   "Arrived": "Imefika",

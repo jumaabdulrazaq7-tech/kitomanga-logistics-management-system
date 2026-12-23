@@ -5,6 +5,9 @@ import { allocatedQuantity, availableQuantity, formatPackingQuantity } from '../
 import { shipmentFinancialSummary } from '../lib/accounting'
 import { SHIPMENT_VIEWS, shipmentInView } from '../lib/shipmentViews'
 import type { ShipmentView } from '../lib/shipmentViews'
+import { SHIPMENT_SORT_OPTIONS, isShipmentSort, sortShipments } from '../lib/shipmentSort'
+import type { ShipmentSort } from '../lib/shipmentSort'
+import { useLocalStorage } from '../lib/useLocalStorage'
 import { formatAmount, STATUS_LABELS, STATUS_ORDER } from '../types'
 import type { PackingAllocation, PackingList, Shipment, ShipmentStatus } from '../types'
 import { StatusBadge } from '../components/StatusBadge'
@@ -36,6 +39,9 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [view, setView] = useState<ShipmentView>('all')
+  const [storedSort, setSort] = useLocalStorage<ShipmentSort>('kml.shipments.sort', 'newest')
+  const sort: ShipmentSort = isShipmentSort(storedSort) ? storedSort : 'newest'
+  const customersById = useMemo(() => new Map(customers.map(customer => [customer.id, customer])), [customers])
 
   // Everything except the quick view, so each view can show how many it holds.
   const matching = useMemo(() => {
@@ -63,8 +69,11 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
     if (customerFilter) list = list.filter(s => s.customerId === customerFilter)
     if (dateFrom) list = list.filter(s => s.createdAt.slice(0, 10) >= dateFrom)
     if (dateTo) list = list.filter(s => s.createdAt.slice(0, 10) <= dateTo)
-    return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [shipments, customers, searchQuery, statusFilter, methodFilter, customerFilter, dateFrom, dateTo])
+    return sortShipments(list, sort, shipment => {
+      const customer = customersById.get(shipment.customerId)
+      return customer?.company || customer?.name || shipment.customerNameSnapshot || ''
+    })
+  }, [shipments, customers, customersById, searchQuery, statusFilter, methodFilter, customerFilter, dateFrom, dateTo, sort])
   const byView = useMemo(() => {
     const chargesByShipment = new Map<string, typeof extraCharges>()
     for (const charge of extraCharges) {
@@ -79,9 +88,8 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
     return groups
   }, [matching, extraCharges])
   const filtered = byView[view]
-  const paged = usePaged(filtered, [view, searchQuery, statusFilter, methodFilter, customerFilter, dateFrom, dateTo])
+  const paged = usePaged(filtered, [view, sort, searchQuery, statusFilter, methodFilter, customerFilter, dateFrom, dateTo])
 
-  const customersById = useMemo(() => new Map(customers.map(customer => [customer.id, customer])), [customers])
   const getCustomer = (id: string) => customersById.get(id)
   const currentUser = useAuthStore(state => state.currentUser)
   const canExport = hasPermission(currentUser?.role, 'reports.export', currentUser?.permissionsMode, currentUser?.permissions)
@@ -135,17 +143,22 @@ export default function Shipments({ onNavigate, initialQuery, initialStatus }: P
             </div>
           </div>
         </div>
-        <div role="group" aria-label="Choose which shipments to view" className="flex gap-2 overflow-x-auto border-b border-slate-100 px-4 py-3 sm:flex-wrap sm:px-5">
-          {SHIPMENT_VIEWS.map(({ value, label }) => {
-            const active = view === value
-            return (
-              <button key={value} type="button" aria-pressed={active} onClick={() => setView(value)}
-                className={`flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition-colors ${active ? 'border-navy-600 bg-navy-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}>
-                <span>{label}</span>
-                <span className={`tabular text-xs ${active ? 'text-white/80' : 'text-slate-400'}`}>{byView[value].length}</span>
-              </button>
-            )
-          })}
+        <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+          <select value={sort} onChange={e => setSort(isShipmentSort(e.target.value) ? e.target.value : 'newest')} aria-label="Sort shipments" className="min-h-11 rounded-lg border border-slate-200 bg-white px-2 text-sm focus:outline-none lg:order-last">
+            {SHIPMENT_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>Sort: {option.label}</option>)}
+          </select>
+          <div role="group" aria-label="Choose which shipments to view" className="flex min-w-0 gap-2 overflow-x-auto sm:flex-wrap">
+            {SHIPMENT_VIEWS.map(({ value, label }) => {
+              const active = view === value
+              return (
+                <button key={value} type="button" aria-pressed={active} onClick={() => setView(value)}
+                  className={`flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition-colors ${active ? 'border-navy-600 bg-navy-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}>
+                  <span>{label}</span>
+                  <span className={`tabular text-xs ${active ? 'text-white/80' : 'text-slate-400'}`}>{byView[value].length}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
