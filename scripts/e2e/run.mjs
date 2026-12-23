@@ -133,6 +133,19 @@ try {
     await shot(page, '03-shipments')
   })
 
+  await step('quick views choose which shipments are listed', async () => {
+    const views = page.getByRole('group', { name: 'Choose which shipments to view' })
+    const rows = page.locator('tbody tr').filter({ hasText: /KML-SHP-/ })
+    for (const label of ['In progress', 'Not fully paid', 'Paid', 'Arrived', 'On Hold', 'All']) {
+      const button = views.getByRole('button', { name: new RegExp(`^${label}`) })
+      await button.click()
+      if (await button.getAttribute('aria-pressed') !== 'true') throw new Error(`${label} is not selected`)
+      const count = Number((await button.innerText()).match(/\d+/)[0])
+      if (await rows.count() !== Math.min(count, 50)) throw new Error(`${label} says ${count} but lists ${await rows.count()}`)
+      if (label === 'Not fully paid') { await page.waitForTimeout(300); await shot(page, '03b-shipments-view') }
+    }
+  })
+
   await step('shipment detail opens with items and payment', async () => {
     await page.getByText(/KML-SHP-\d{8}-0001/).first().click()
     await page.waitForTimeout(800)
@@ -821,6 +834,16 @@ try {
       if (overflow > 1) throw new Error(`overflow ${overflow}px`)
     })
   }
+
+  await step('shipment quick views fit on a phone', async () => {
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await nav('Shipments')
+    await page.getByRole('group', { name: 'Choose which shipments to view' }).getByRole('button', { name: /^Arrived/ }).click()
+    await page.waitForTimeout(300)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    await shot(page, '13-shipments-mobile')
+    if (overflow > 1) throw new Error(`overflow ${overflow}px`)
+  })
 
   await step('mobile navigation drawer opens', async () => {
     await page.getByRole('button', { name: 'Open navigation' }).click()

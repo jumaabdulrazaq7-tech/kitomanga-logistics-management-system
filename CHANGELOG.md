@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Choose which shipments to view
+- The Shipments screen has quick views: All, In progress, Not fully paid,
+  Paid, Arrived and On Hold, each with its count. They work together with the
+  existing status, method, customer, date and search filters, and the Excel
+  (CSV) download contains the chosen view. Voided shipments appear only under
+  All.
+
 ### Kiswahili and English
 - An SW / EN switch (top bar, side menu on phones, login page and public
   tracking page) shows the whole app in Kiswahili or English. The choice is
