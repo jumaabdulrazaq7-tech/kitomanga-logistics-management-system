@@ -683,6 +683,47 @@ try {
     }
   })
 
+  await step('every financial report downloads as a PDF', async () => {
+    await nav('Financial Reports')
+    const picker = page.locator('main select').first()
+    const reports = await picker.locator('option:not([disabled])').evaluateAll(options => options.map(option => [option.value, option.textContent]))
+    if (reports.length < 16) throw new Error(`only ${reports.length} reports listed`)
+    for (const [value, label] of reports) {
+      await picker.selectOption(value)
+      if (value === 'customer-statement') await page.locator('main select').nth(2).selectOption({ index: 1 })
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: 'Download PDF' }).click()])
+      const file = path.join(outDir, `report-${value}.pdf`)
+      await download.saveAs(file)
+      if (fs.readFileSync(file).subarray(0, 5).toString() !== '%PDF-') throw new Error(`${label} is not a PDF`)
+      await page.getByRole('button', { name: 'Download PDF' }).waitFor()
+    }
+    await shot(page, '22a-financial-report')
+  })
+
+  await step('operations reports show cargo per period and download as PDF and CSV', async () => {
+    await nav('Operations Reports')
+    await page.getByText('Weight (kg)').first().waitFor()
+    await shot(page, '22b-operations-cargo-moved')
+    const picker = page.getByLabel('Choose report')
+    for (const grouping of ['day', 'month', 'week']) {
+      await page.getByLabel('Group by').selectOption(grouping)
+      if (!(await page.locator('main tbody tr').count())) throw new Error(`no ${grouping} rows`)
+    }
+    for (const value of await picker.locator('option').evaluateAll(options => options.map(option => option.value))) {
+      await picker.selectOption(value)
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: 'Download PDF' }).click()])
+      const file = path.join(outDir, `operations-${value}.pdf`)
+      await download.saveAs(file)
+      if (fs.readFileSync(file).subarray(0, 5).toString() !== '%PDF-') throw new Error(`${value} is not a PDF`)
+      await page.getByRole('button', { name: 'Download PDF' }).waitFor()
+    }
+    await picker.selectOption('register')
+    await shot(page, '22c-operations-register')
+    const [csv] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: 'Export Excel (CSV)' }).click()])
+    await csv.saveAs(path.join(outDir, 'operations-register.csv'))
+    if (!/KML-SHP-/.test(fs.readFileSync(path.join(outDir, 'operations-register.csv'), 'utf8'))) throw new Error('register CSV has no shipments')
+  })
+
   await step('customer statement PDF opens from the customer profile', async () => {
     await nav('Customers')
     await page.locator('main table').getByTitle('Open customer profile').filter({ hasText: 'Demo Customer One' }).first().click()
@@ -808,7 +849,7 @@ try {
     }
     await page.locator('aside').getByRole('button', { name: 'SW', exact: true }).click()
     await (await navItem('Mizigo')).waitFor()
-    const screens = [['Dashibodi', 'dashboard'], ['Mizigo', 'shipments'], ['Wateja', 'customers'], ['Orodha za Upakiaji', 'packing'], ['Ghala', 'storage'], ['Malipo', 'payments'], ['Matumizi', 'expenses'], ['Ripoti za Fedha', 'reports'], ['Usimamizi wa Wafanyakazi', 'staff'], ['Mipangilio ya Kampuni', 'settings']]
+    const screens = [['Dashibodi', 'dashboard'], ['Mizigo', 'shipments'], ['Wateja', 'customers'], ['Orodha za Upakiaji', 'packing'], ['Ghala', 'storage'], ['Malipo', 'payments'], ['Matumizi', 'expenses'], ['Ripoti za Fedha', 'reports'], ['Ripoti za Uendeshaji', 'operations-reports'], ['Usimamizi wa Wafanyakazi', 'staff'], ['Mipangilio ya Kampuni', 'settings']]
     for (const [label, name] of screens) {
       await nav(label)
       await page.waitForTimeout(100)
@@ -857,6 +898,15 @@ try {
     await page.waitForTimeout(300)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     await shot(page, '13-shipments-mobile')
+    if (overflow > 1) throw new Error(`overflow ${overflow}px`)
+  })
+
+  await step('operations reports fit on a phone', async () => {
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await nav('Operations Reports')
+    await page.getByLabel('Choose report').selectOption('movement')
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    await shot(page, '22d-operations-mobile')
     if (overflow > 1) throw new Error(`overflow ${overflow}px`)
   })
 

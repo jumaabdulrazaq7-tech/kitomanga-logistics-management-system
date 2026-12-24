@@ -12,6 +12,7 @@ import { companyLogoUrl } from './companyBranding'
 import { shipmentFinancialSummary } from './accounting'
 import { AGING_BUCKETS, agingByCurrency, type AgingBucket } from './aging'
 import { daysBetween } from './dashboardStats'
+import { reportFileName, type ReportSection } from './reportSection'
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -157,7 +158,8 @@ export function releasePdfUrl(url: string): void {
 // Settings through documentColors(), never from hardcoded brand values.
 
 const MARGIN = 14
-const BOTTOM = 280
+/** Space kept free for the footer (A4 portrait content ends at 280 mm). */
+const FOOTER_SPACE = 17
 const INK: Rgb = [17, 17, 17]
 const MUTED: Rgb = [85, 85, 85]
 const RULE: Rgb = [229, 232, 238]
@@ -178,7 +180,7 @@ function spacedWidth(doc: jsPDF, text: string, charSpace: number): number {
 }
 
 function ensureSpace(doc: jsPDF, y: number, needed: number): number {
-  if (y + needed <= BOTTOM) return y
+  if (y + needed <= doc.internal.pageSize.getHeight() - FOOTER_SPACE) return y
   doc.addPage()
   return 16
 }
@@ -1214,6 +1216,41 @@ export async function generateCustomerStatementPDF(
  * and totals are the snapshot saved when it was issued, so a reprint always
  * matches what the customer received.
  */
+export interface ReportPdfInput {
+  title: string
+  period: string
+  /** Extra facts under "Details" (currency, filters, who prepared it). */
+  details: string[]
+  sections: ReportSection[]
+  notes?: string[]
+}
+
+/** Downloads any financial or operations report as a branded A4 PDF; wide tables use landscape pages. */
+export async function downloadReportPDF(report: ReportPdfInput, settings: CompanySettings, today: string): Promise<void> {
+  const wide = report.sections.some(section => section.headers.length > 7)
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: wide ? 'landscape' : 'portrait' })
+  const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
+  let y = documentHeader(doc, settings, logo, 'REPORT', shortDate(today))
+  y = partyColumns(doc, MARGIN, y, doc.internal.pageSize.getWidth() - MARGIN * 2, [
+    { heading: 'Report', lines: [report.title, report.period] },
+    { heading: 'Details', lines: report.details },
+  ]) + 2
+  for (const section of report.sections) {
+    if (section.title) y = sectionTitle(doc, settings, y, section.title)
+    const body: Cell[][] = section.rows.length
+      ? section.rows
+      : [[{ content: 'No records for this selection.', colSpan: section.headers.length, styles: { halign: 'center', textColor: MUTED } }]]
+    y = documentTable(doc, y, section.headers.map(header => header.toUpperCase()), body, {
+      rightAligned: section.rows.length ? section.numeric : undefined,
+      totalRows: section.totalRows,
+      fontSize: section.headers.length > 5 ? 7.8 : 8.8,
+    }) + 2
+  }
+  for (const text of report.notes ?? []) y = note(doc, y, text)
+  pageFooters(doc, settings)
+  doc.save(`${reportFileName(report.title, today)}.pdf`)
+}
+
 export async function generateCombinedInvoicePDF(
   invoice: CombinedInvoice,
   customer: Customer,

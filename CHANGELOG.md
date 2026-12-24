@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Reports as PDF and new Operations Reports
+- Every financial report has a Download PDF button that makes a branded A4 PDF
+  (landscape for wide tables) with the period, currency and filters used.
+  Print is still available. PDFs stay in English, like the other documents.
+- The Excel (CSV) download now contains every table of a report. Before, it
+  held only the first one, and Income Statement, Balance Sheet, Cash Flow and
+  Revenue AIR / SEA could not be downloaded.
+- Customer Statement (Financial Reports) applies the date filter to invoices
+  as well as payments, and unpaid-balance reports say "As of" today because
+  the date filter does not change them.
+- New Operations Reports screen (Cargo Operations menu, for staff who may view
+  reports): Cargo Moved per day, week or month (kg, shipments, CBM), Cargo by
+  Customer, Cargo by Destination, Transit Time, Cargo Not Delivered, Shipment
+  Register and Shipments Without Kg, with date and air/sea filters.
+- Shipments with no kg recorded (usually charged per piece) are counted and
+  listed, because they make kg totals lower than the real weight.
+
 ### Choose the order of shipments
 - The Shipments screen can be sorted newest first (default), oldest first, or
   by customer A–Z / Z–A. The order follows the shipment date, applies across

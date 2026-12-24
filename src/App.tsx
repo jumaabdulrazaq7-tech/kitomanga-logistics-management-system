@@ -37,6 +37,7 @@ const Settings = lazy(() => import('./screens/Settings'))
 const AgentConnections = lazy(() => import('./screens/AgentConnections'))
 const StaffRoles = lazy(() => import('./screens/StaffRoles'))
 const FinancialReports = lazy(() => import('./screens/FinancialReports'))
+const OperationsReports = lazy(() => import('./screens/OperationsReports'))
 const CustomerReviews = lazy(() => import('./screens/CustomerReviews'))
 const ActivityLog = lazy(() => import('./screens/ActivityLog'))
 
@@ -59,6 +60,7 @@ export type Screen =
   | 'payments'
   | 'expenses'
   | 'reports'
+  | 'operations-reports'
   | 'staff'
   | 'settings'
   | 'agents'
@@ -78,6 +80,7 @@ const NAV_GROUPS: NavGroup[] = [
     { id: 'packing-list', label: 'Packing Lists', icon: ListIcon, screen: 'packing-list', permission: 'packing.view' },
     { id: 'scan-item', label: 'Scan Item', icon: QrScanIcon, screen: 'scan-item', permission: 'packing.view' },
     { id: 'storage', label: 'Storage', icon: WarehouseIcon, screen: 'storage', permission: 'packing.view' },
+    { id: 'operations-reports', label: 'Operations Reports', icon: ChartIcon, screen: 'operations-reports', permission: 'reports.view' },
   ] },
   { id: 'sales', label: 'Sales', icon: UsersIcon, items: [
     { id: 'customers', label: 'Customers', icon: UsersIcon, screen: 'customers', permission: 'customers.view' },
@@ -118,6 +121,7 @@ const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
   payments: 'payments.view',
   expenses: 'expenses.view',
   reports: 'reports.view',
+  'operations-reports': 'reports.view',
   staff: 'staff.view',
   settings: 'settings.view',
   agents: 'payments.view',
@@ -139,6 +143,7 @@ const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>>
   payments: { title: 'Payments', eyebrow: 'Payment records' },
   expenses: { title: 'Expenses', eyebrow: 'Financial operations' },
   reports: { title: 'Financial Reports', eyebrow: 'Business performance' },
+  'operations-reports': { title: 'Operations Reports', eyebrow: 'Cargo performance' },
   staff: { title: 'Staff Management', eyebrow: 'Team access' },
   settings: { title: 'Company Settings', eyebrow: 'Configuration' },
   agents: { title: 'Agents & Approvals', eyebrow: 'n8n connections' },
@@ -427,6 +432,7 @@ export default function App() {
           {screen === 'agents' && <AgentConnections />}
           {screen === 'staff' && <StaffRoles onNavigate={navigate} />}
           {screen === 'reports' && <FinancialReports />}
+          {screen === 'operations-reports' && <OperationsReports />}
           {screen === 'activity' && <ActivityLog onNavigate={navigate} />}
           {screen === 'reviews' && <CustomerReviews />}</>}
           </Suspense>
