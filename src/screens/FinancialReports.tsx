@@ -1,16 +1,22 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { businessToday } from '../lib/businessDate'
-import { AGING_BUCKETS, agingByCurrency, type AgingBucket } from '../lib/aging'
-import { daysBetween } from '../lib/dashboardStats'
+import { downloadCsvText } from '../lib/csv'
+import { reportFileName, sectionsToCsv, type ReportSection } from '../lib/reportSection'
+import {
+  amountSection, balanceSheetGroups, cashFlowRows, customerStatementSection, dashboardRows, expenseSection, incomeStatementGroups,
+  incomeStatementSections, integritySection, journalSection, ledgerSection, paymentSection, periodSection, receivableSections,
+  shippingRevenueRows, trialBalanceSection, type AmountRow,
+} from '../lib/financialReportSections'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal'
 import PageHeader from '../components/PageHeader'
+import ReportTable from '../components/ReportTable'
 import { useAccountingStore } from '../store/useAccountingStore'
 import { useAppStore } from '../store/useAppStore'
 import { useAuthStore, canUser } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
 import { formatAmount } from '../types'
-import type { Currency, ExchangeRate, ExchangeRatePolicy } from '../types'
+import type { Currency } from '../types'
 import {
   accountLedger,
   balanceSheet,
@@ -39,6 +45,9 @@ const REPORTS = [
 
 type ReportId = typeof REPORTS[number][0]
 
+/** Reports shown as cards or statement lines on screen; the rest are plain tables. */
+const AMOUNT_LAYOUTS: ReportId[] = ['dashboard', 'income-statement', 'balance-sheet', 'cash-flow', 'shipping-revenue']
+
 export default function FinancialReports() {
   const { available, loaded, accounts, journalEntries, journalLines, createOtherIncome, voidEntry } = useAccountingStore()
   const { shipments, customers, payments, expenses, extraCharges, settings } = useAppStore()
@@ -52,7 +61,7 @@ export default function FinancialReports() {
   const [reportingCurrency, setReportingCurrency] = useState<ReportCurrencyFilter>('USD')
   const [paymentMethod, setPaymentMethod] = useState('')
   const [transactionType, setTransactionType] = useState('')
-  const reportBodyRef = useRef<HTMLDivElement>(null)
+  const [pdfBusy, setPdfBusy] = useState(false)
   const [incomeOpen, setIncomeOpen] = useState(false)
   const [voidTarget, setVoidTarget] = useState('')
   const [voidReason, setVoidReason] = useState('')
@@ -161,23 +170,66 @@ export default function FinancialReports() {
     setFrom(''); setTo(''); setCustomerId(''); setAccountId(''); setReportingCurrency('USD'); setPaymentMethod(''); setTransactionType('')
   }
 
+  const money = { currency: conversionCurrency, exchangeRates, policy: settings.exchangeRatePolicy }
+  const journalRows = report === 'income' ? scopedEntries.filter(entry => ['INVOICE', 'OTHER_INCOME'].includes(entry.referenceType)) : scopedEntries
+  const receivableTotal = convertFromUsdBase(receivables.reduce((sum, row) => sum + invoiceBalanceUsd(row.shipment, row.balance), 0), conversionCurrency, businessToday(), exchangeRates, settings.exchangeRatePolicy).amount
+  const statementCustomer = customerById.get(customerId)
+  const statementCustomerName = statementCustomer?.company || statementCustomer?.name
+
+  /** The open report as tables: shown on screen, and written to the PDF and CSV. */
+  function reportSections(): ReportSection[] {
+    switch (report) {
+      case 'dashboard': return [amountSection(dashboardRows(statement, sheet, cash, receivableTotal), conversionCurrency, undefined, false), integritySection(integrity)]
+      case 'income-statement': return incomeStatementSections(statement, conversionCurrency)
+      case 'income': case 'journals': return [journalSection(journalRows, money)]
+      case 'expenses': return [expenseSection(scopedExpenses, money)]
+      case 'balance-sheet': return balanceSheetGroups(sheet).map(group => amountSection(group.rows, conversionCurrency, group.title))
+      case 'cash-flow': return [amountSection(cashFlowRows(cash), conversionCurrency)]
+      case 'trial-balance': return [trialBalanceSection(trial, conversionCurrency)]
+      case 'ledger': return [ledgerSection(ledger, conversionCurrency)]
+      case 'receivables': case 'outstanding': return receivableSections(receivables, businessToday())
+      case 'customer-statement': return customerId ? [customerStatementSection(customerId, shipments, scopedPayments, extraCharges, from, to)] : []
+      case 'payments': return [paymentSection(scopedPayments, shipmentById, money)]
+      case 'shipping-revenue': return [amountSection(shippingRevenueRows(shippingRevenue), conversionCurrency)]
+      case 'daily': case 'monthly': return [periodSection(periodRows, conversionCurrency)]
+    }
+  }
+  const sections = reportSections()
+  // Unpaid balances are always the current ones; the date filter does not change them.
+  const isCurrentBalance = report === 'receivables' || report === 'outstanding'
+
   function exportCsv() {
-    const table = reportBodyRef.current?.querySelector('table')
-    if (!table) { toast.error('This report has no table to export.'); return }
-    const csvRows = [...table.querySelectorAll('tr')].map(tr =>
-      [...tr.querySelectorAll('th,td')].map(cell => `"${(cell.textContent || '').replace(/"/g, '""').trim()}"`).join(',')
-    )
-    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${title.replace(/\s+/g, '_')}_${businessToday()}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
+    if (!sections.length) { toast.error('Select a customer to generate a statement.'); return }
+    downloadCsvText(reportFileName(title, businessToday()), sectionsToCsv(sections))
+  }
+
+  async function downloadPdf() {
+    if (!sections.length) { toast.error('Select a customer to generate a statement.'); return }
+    setPdfBusy(true)
+    try {
+      const { downloadReportPDF } = await import('../lib/pdf')
+      const account = report === 'ledger' ? accountById.get(selectedAccountId) : report === 'trial-balance' ? accountById.get(accountId) : undefined
+      const customerScoped = ['receivables', 'outstanding', 'customer-statement'].includes(report)
+      const details = [
+        `Currency: ${currencyLabel}`,
+        customerScoped && statementCustomerName ? `Customer: ${statementCustomerName}` : '',
+        account ? `Account: ${account.code} ${account.name}` : '',
+        report === 'payments' && paymentMethod ? `Payment method: ${paymentMethod}` : '',
+        transactionType && ['income', 'journals', 'trial-balance', 'daily', 'monthly'].includes(report) ? `Type: ${transactionType}` : '',
+        `Prepared by: ${currentUser?.name || 'System'}`,
+      ]
+      const notes = missingRateDates.length > 0
+        ? [`Transactions on these dates are left out of the totals because no exchange rate to ${reportingCurrency} is saved for them: ${missingRateDates.join(', ')}.`]
+        : []
+      await downloadReportPDF({ title, period: isCurrentBalance ? `As of ${businessToday()}` : `Period: ${from || 'Beginning'} to ${to || 'Today'}`, details, sections, notes }, settings, businessToday())
+    } catch (error) {
+      console.error('[FinancialReports] PDF failed:', error)
+      toast.error('The PDF could not be created. Please try again.')
+    } finally { setPdfBusy(false) }
   }
 
   return <div className="app-page print:bg-white">
-    <PageHeader title="Financial Reports" description="Posted journals are the source of truth" action={<div className="flex gap-2 print:hidden"><button onClick={() => setIncomeOpen(true)} className="secondary-button">Other Income</button><button onClick={exportCsv} className="secondary-button">Export Excel (CSV)</button><button onClick={() => window.print()} className="primary-button">Print / Export PDF</button></div>} />
+    <PageHeader title="Financial Reports" description="Posted journals are the source of truth" action={<div className="flex flex-wrap gap-2 print:hidden"><button onClick={() => setIncomeOpen(true)} className="secondary-button">Other Income</button><button onClick={exportCsv} className="secondary-button">Export Excel (CSV)</button><button onClick={() => window.print()} className="secondary-button">Print</button><button onClick={downloadPdf} disabled={pdfBusy} className="primary-button">{pdfBusy ? 'Preparing PDF…' : 'Download PDF'}</button></div>} />
 
     <div className="mb-5 grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 print:hidden xl:grid-cols-4">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:col-span-4">
@@ -206,7 +258,9 @@ export default function FinancialReports() {
           <div>
             <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-cargo-600">{settings.companyName}</div>
             <h2 className="mt-1 text-xl font-bold text-slate-900">{title}</h2>
-            <p className="mt-1 text-xs text-slate-500">Period: {from || 'Beginning'} to {to || 'Today'} · Posted entries only</p>
+            {isCurrentBalance
+              ? <p className="mt-1 text-xs text-slate-500">{`As of ${businessToday()}`}</p>
+              : <p className="mt-1 text-xs text-slate-500">Period: {from || 'Beginning'} to {to || 'Today'} · Posted entries only</p>}
           </div>
           <div className="text-right text-[11px] text-slate-500">
             <div>Reporting Currency: <strong className="text-slate-700">{currencyLabel}</strong></div>
@@ -215,21 +269,17 @@ export default function FinancialReports() {
           </div>
         </div>
       </header>
-      <div className="p-4 sm:p-5" ref={reportBodyRef}>
-        {report === 'dashboard' && <DashboardCards statement={statement} sheet={sheet} cash={cash} receivable={convertFromUsdBase(receivables.reduce((sum, row) => sum + invoiceBalanceUsd(row.shipment, row.balance), 0), conversionCurrency, businessToday(), exchangeRates, settings.exchangeRatePolicy).amount} integrity={integrity} currency={conversionCurrency} />}
+      <div className="p-4 sm:p-5">
+        {report === 'dashboard' && <DashboardCards rows={dashboardRows(statement, sheet, cash, receivableTotal)} integrity={integrity} currency={conversionCurrency} />}
         {report === 'income-statement' && <StatementTable statement={statement} currency={conversionCurrency} />}
-        {report === 'income' && <JournalTable entries={scopedEntries.filter(entry => ['INVOICE', 'OTHER_INCOME'].includes(entry.referenceType))} currency={conversionCurrency} exchangeRates={exchangeRates} policy={settings.exchangeRatePolicy} />}
-        {report === 'expenses' && <ExpenseTable rows={scopedExpenses} currency={conversionCurrency} exchangeRates={exchangeRates} policy={settings.exchangeRatePolicy} />}
         {report === 'balance-sheet' && <BalanceSheetTable sheet={sheet} currency={conversionCurrency} />}
-        {report === 'cash-flow' && <SimpleRows currency={conversionCurrency} rows={[['Customer receipts', cash.customerReceipts], ['Other income receipts', cash.otherIncome], ['Expense payments', -cash.expensePayments], ['Net operating cash', cash.netOperatingCash]]} />}
-        {report === 'trial-balance' && <AccountTable rows={trial} currency={conversionCurrency} />}
-        {report === 'ledger' && <><select value={selectedAccountId} onChange={event => setAccountId(event.target.value)} className="form-input mb-4 max-w-sm print:hidden">{accounts.map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}</select><LedgerTable rows={ledger} currency={conversionCurrency} /></>}
-        {report === 'journals' && <JournalTable entries={scopedEntries} onVoid={entryId => { setVoidTarget(entryId); setVoidReason('') }} currency={conversionCurrency} exchangeRates={exchangeRates} policy={settings.exchangeRatePolicy} />}
-        {(report === 'receivables' || report === 'outstanding') && <ReceivablesTable rows={receivables} />}
-        {report === 'customer-statement' && <CustomerStatement customerId={customerId} shipments={shipments} payments={scopedPayments} customers={customers} extraCharges={extraCharges} />}
-        {report === 'payments' && <PaymentsTable rows={scopedPayments} shipmentById={shipmentById} currency={conversionCurrency} exchangeRates={exchangeRates} policy={settings.exchangeRatePolicy} />}
-        {report === 'shipping-revenue' && <SimpleRows currency={conversionCurrency} rows={[['AIR revenue', shippingRevenue.air], ['SEA revenue', shippingRevenue.sea], ['Other revenue', shippingRevenue.other], ['Total revenue', shippingRevenue.total]]} />}
-        {(report === 'daily' || report === 'monthly') && <PeriodTable rows={periodRows} currency={conversionCurrency} />}
+        {report === 'cash-flow' && <SimpleRows currency={conversionCurrency} rows={cashFlowRows(cash)} />}
+        {report === 'shipping-revenue' && <SimpleRows currency={conversionCurrency} rows={shippingRevenueRows(shippingRevenue)} />}
+        {report === 'ledger' && <select value={selectedAccountId} onChange={event => setAccountId(event.target.value)} className="form-input mb-4 max-w-sm print:hidden">{accounts.map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}</select>}
+        {report === 'customer-statement' && (customerId ? <div className="mb-4 font-bold text-slate-900" translate="no">{statementCustomerName}</div> : <p className="py-10 text-center text-sm text-slate-500">Select a customer to generate a statement.</p>)}
+        {!AMOUNT_LAYOUTS.includes(report) && <div className="space-y-4">{sections.map((section, index) => (
+          <ReportTable key={section.title ?? index} section={section} action={report === 'journals' ? { header: 'Action', render: row => <button onClick={() => { setVoidTarget(journalRows[row].id); setVoidReason('') }} className="rounded-lg border border-red-200 px-2 py-1 text-xs font-bold text-red-600 print:hidden">Void</button> } : undefined} />
+        ))}</div>}
       </div>
     </section>
 
@@ -244,59 +294,18 @@ function invoiceBalanceUsd(shipment: ReturnType<typeof useAppStore.getState>['sh
 // converted to the selected reporting currency upstream (via
 // convertDatasetToCurrency / convertFromUsdBase) — `currency` here is only
 // used to pick the right symbol/format, never to convert again.
-function DashboardCards({ statement, sheet, cash, receivable, integrity, currency }: { statement: ReturnType<typeof incomeStatement>; sheet: ReturnType<typeof balanceSheet>; cash: ReturnType<typeof cashFlow>; receivable: number; integrity: ReturnType<typeof reportIntegrity>; currency: ReportingCurrency }) { const cards = [['Revenue', statement.totalRevenue], ['Expenses', statement.totalExpenses], ['Net Profit', statement.netProfit], ['Cash Movement', cash.netOperatingCash], ['Receivables', receivable], ['Total Assets', sheet.totalAssets]] as const; return <><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{cards.map(([label, value]) => <div key={label} className="rounded-xl border border-slate-200 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</div><div className="mt-2 text-xl font-bold text-slate-900">{formatAmount(value, currency)}</div></div>)}</div><div className={`mt-4 rounded-xl border p-4 text-sm ${integrity.debitsEqualCredits && integrity.accountingEquationHolds ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900'}`}>Ledger integrity (always checked in USD base): debits = credits <strong>{integrity.debitsEqualCredits ? 'PASS' : 'FAIL'}</strong> · assets = liabilities + equity <strong>{integrity.accountingEquationHolds ? 'PASS' : 'FAIL'}</strong></div></> }
-function SimpleRows({ rows, currency }: { rows: readonly (readonly [string, number])[]; currency: ReportingCurrency }) { return <div className="divide-y divide-slate-100">{rows.map(([label, value], index) => <div key={label} className={`flex justify-between gap-4 py-3 ${index === rows.length - 1 ? 'font-bold border-t border-slate-200 mt-1 pt-3' : ''}`}><span>{label}</span><span>{formatAmount(value, currency)}</span></div>)}</div> }
+function DashboardCards({ rows, integrity, currency }: { rows: AmountRow[]; integrity: ReturnType<typeof reportIntegrity>; currency: ReportingCurrency }) { return <><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{rows.map(([label, value]) => <div key={label} className="rounded-xl border border-slate-200 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</div><div className="mt-2 text-xl font-bold text-slate-900">{formatAmount(value, currency)}</div></div>)}</div><div className={`mt-4 rounded-xl border p-4 text-sm ${integrity.debitsEqualCredits && integrity.accountingEquationHolds ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900'}`}>Ledger integrity (always checked in USD base): debits = credits <strong>{integrity.debitsEqualCredits ? 'PASS' : 'FAIL'}</strong> · assets = liabilities + equity <strong>{integrity.accountingEquationHolds ? 'PASS' : 'FAIL'}</strong></div></> }
+function SimpleRows({ rows, currency }: { rows: readonly AmountRow[]; currency: ReportingCurrency }) { return <div className="divide-y divide-slate-100">{rows.map(([label, value], index) => <div key={label} className={`flex justify-between gap-4 py-3 ${index === rows.length - 1 ? 'font-bold border-t border-slate-200 mt-1 pt-3' : ''}`}><span>{label}</span><span>{formatAmount(value, currency)}</span></div>)}</div> }
 function StatementTable({ statement, currency }: { statement: ReturnType<typeof incomeStatement>; currency: ReportingCurrency }) {
-  // 4090 "Other Income" is its own seeded account (see 20260815013917_double_entry_accounting.sql),
-  // distinct from cargo/service revenue by code — splitting on it is reading
-  // an existing category, not inventing one. No COGS/Gross Profit or
-  // "Other Expenses" section is rendered: no cost-of-sales account subtype
-  // or non-operating-expense account exists in the schema, and the brief is
-  // explicit not to invent categories that aren't in the database.
-  const otherIncome = statement.revenue.filter(row => row.account.code === '4090')
-  const operatingRevenue = statement.revenue.filter(row => row.account.code !== '4090')
-  const totalOperatingRevenue = operatingRevenue.reduce((sum, row) => sum + row.amount, 0)
-  const totalOtherIncome = otherIncome.reduce((sum, row) => sum + row.amount, 0)
-  const operatingProfit = totalOperatingRevenue - statement.totalExpenses
+  const { revenue, expenses, other, operatingProfit, netProfit } = incomeStatementGroups(statement)
   return <div className="space-y-6">
-    <div><h3 className="font-bold text-slate-900">Revenue</h3><SimpleRows currency={currency} rows={[...operatingRevenue.map(row => [row.account.name, row.amount] as const), ['Total Revenue', totalOperatingRevenue]]} /></div>
-    <div><h3 className="font-bold text-slate-900">Operating Expenses</h3><SimpleRows currency={currency} rows={[...statement.expenses.map(row => [row.account.name, row.amount] as const), ['Total Operating Expenses', statement.totalExpenses]]} /></div>
+    <div><h3 className="font-bold text-slate-900">{revenue.title}</h3><SimpleRows currency={currency} rows={revenue.rows} /></div>
+    <div><h3 className="font-bold text-slate-900">{expenses.title}</h3><SimpleRows currency={currency} rows={expenses.rows} /></div>
     <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-bold flex justify-between"><span>Operating Profit</span><span>{formatAmount(operatingProfit, currency)}</span></div>
-    {otherIncome.length > 0 && <div><h3 className="font-bold text-slate-900">Other Income</h3><SimpleRows currency={currency} rows={[...otherIncome.map(row => [row.account.name, row.amount] as const), ['Total Other Income', totalOtherIncome]]} /></div>}
-    <div className="rounded-lg bg-slate-900 px-3 py-2.5 text-sm font-bold text-white flex justify-between"><span>Net Profit</span><span>{formatAmount(statement.netProfit, currency)}</span></div>
+    {other && <div><h3 className="font-bold text-slate-900">{other.title}</h3><SimpleRows currency={currency} rows={other.rows} /></div>}
+    <div className="rounded-lg bg-slate-900 px-3 py-2.5 text-sm font-bold text-white flex justify-between"><span>Net Profit</span><span>{formatAmount(netProfit, currency)}</span></div>
   </div>
 }
 function BalanceSheetTable({ sheet, currency }: { sheet: ReturnType<typeof balanceSheet>; currency: ReportingCurrency }) {
-  // No Current/Non-current split: accounting_accounts has no asset/liability
-  // subtype column to split on, and the brief says not to fabricate one.
-  return <div className="grid gap-6 lg:grid-cols-2">
-    <div><h3 className="font-bold">Assets</h3><SimpleRows currency={currency} rows={[...sheet.assets.map(row => [row.account.name, row.amount] as const), ['Total Assets', sheet.totalAssets]]} /></div>
-    <div><h3 className="font-bold">Liabilities & Equity</h3><SimpleRows currency={currency} rows={[...sheet.liabilities.map(row => [row.account.name, row.amount] as const), ['Total Liabilities', sheet.totalLiabilities], ...sheet.equityAccounts.map(row => [row.account.name, row.amount] as const), ['Current Period Profit', sheet.currentProfit], ['Total Equity', sheet.totalEquity], ['Total Liabilities & Equity', sheet.totalLiabilities + sheet.totalEquity]]} /></div>
-  </div>
+  return <div className="grid gap-6 lg:grid-cols-2">{balanceSheetGroups(sheet).map(group => <div key={group.title}><h3 className="font-bold">{group.title}</h3><SimpleRows currency={currency} rows={group.rows} /></div>)}</div>
 }
-function AccountTable({ rows, currency }: { rows: ReturnType<typeof trialBalance>; currency: ReportingCurrency }) { return <ReportTable headers={['Code', 'Account', 'Debit', 'Credit', 'Balance']} rows={rows.filter(row => row.debit || row.credit).map(row => [row.account.code, row.account.name, formatAmount(row.debit, currency), formatAmount(row.credit, currency), formatAmount(row.balance, currency)])} /> }
-
-// Reporting Amount here is computed per-row (not from the pre-converted
-// display dataset) because these rows come from raw scoped
-// entries/payments/expenses, each on its own transaction date — exactly
-// the "convert using this transaction's own historical rate" rule.
-function reportingCell(amountUsd: number, date: string, currency: ReportingCurrency, exchangeRates: ExchangeRate[], policy: ExchangeRatePolicy) {
-  const conv = convertFromUsdBase(amountUsd, currency, date, exchangeRates, policy)
-  return conv.converted ? formatAmount(conv.amount, currency) : 'No rate for date'
-}
-function JournalTable({ entries, onVoid, currency, exchangeRates, policy }: { entries: ReturnType<typeof useAccountingStore.getState>['journalEntries']; onVoid?: (entryId: string) => void; currency: ReportingCurrency; exchangeRates: ExchangeRate[]; policy: ExchangeRatePolicy }) { return <ReportTable headers={['Entry', 'Date', 'Description', 'Type', 'Original (Transaction Currency)', `Reporting Amount (${currency})`, ...(onVoid ? ['Action'] : [])]} rows={entries.map(entry => [entry.entryNumber, entry.entryDate, entry.description, entry.referenceType, `${entry.currency} ${entry.originalAmount.toLocaleString()}`, reportingCell(entry.baseAmount, entry.entryDate, currency, exchangeRates, policy), ...(onVoid ? [<button key={entry.id} onClick={() => onVoid(entry.id)} className="rounded-lg border border-red-200 px-2 py-1 text-xs font-bold text-red-600 print:hidden">Void</button>] : [])])} /> }
-function LedgerTable({ rows, currency }: { rows: ReturnType<typeof accountLedger>; currency: ReportingCurrency }) { return <ReportTable headers={['Date', 'Entry', 'Description', 'Debit', 'Credit', 'Running Balance']} rows={rows.map(row => [row.entry.entryDate, row.entry.entryNumber, row.line.description || row.entry.description, formatAmount(row.line.debit, currency), formatAmount(row.line.credit, currency), formatAmount(row.runningBalance, currency)])} /> }
-function ExpenseTable({ rows, currency, exchangeRates, policy }: { rows: ReturnType<typeof useAppStore.getState>['expenses']; currency: ReportingCurrency; exchangeRates: ExchangeRate[]; policy: ExchangeRatePolicy }) { return <ReportTable headers={['Number', 'Date', 'Payee / Description', 'Category', 'Original (Transaction Currency)', `Reporting Amount (${currency})`, 'Status']} rows={rows.map(row => [row.expenseNumber || '—', row.date, row.payee || row.description, row.category, `${row.currency} ${row.amount.toLocaleString()}`, reportingCell(row.reportingAmount ?? 0, row.date, currency, exchangeRates, policy), row.status || 'LEGACY'])} /> }
-function PaymentsTable({ rows, shipmentById, currency, exchangeRates, policy }: { rows: ReturnType<typeof useAppStore.getState>['payments']; shipmentById: Map<string, ReturnType<typeof useAppStore.getState>['shipments'][number]>; currency: ReportingCurrency; exchangeRates: ExchangeRate[]; policy: ExchangeRatePolicy }) { return <ReportTable headers={['Receipt', 'Date', 'Shipment', 'Method', 'Original (Transaction Currency)', `Reporting Amount (${currency})`, 'Status']} rows={rows.map(row => [row.receiptNumber, row.date, (row.shipmentId && shipmentById.get(row.shipmentId)?.trackingNumber) || row.shipmentTrackingSnapshot || '—', row.method, `${row.currency} ${row.amount.toLocaleString()}`, reportingCell(row.reportingAmount ?? 0, row.date, currency, exchangeRates, policy), row.status || 'LEGACY'])} /> }
-function ReceivablesTable({ rows }: { rows: Array<{ shipment: ReturnType<typeof useAppStore.getState>['shipments'][number]; invoice: number; paid: number; balance: number; customer: ReturnType<typeof useAppStore.getState>['customers'][number] | undefined }> }) {
-  const today = businessToday()
-  const aging = agingByCurrency(rows.map(row => ({ balance: row.balance, currency: row.shipment.invoiceCurrency ?? row.shipment.currency, since: row.shipment.createdAt })), today)
-  const agingRows = (Object.entries(aging) as Array<[Currency, Record<AgingBucket, number>]>)
-  return <div className="space-y-4">
-    {agingRows.length > 0 && <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">How long balances have been unpaid</h3><ReportTable headers={['Currency', ...AGING_BUCKETS.map(bucket => `${bucket} days`)]} rows={agingRows.map(([currency, line]) => [currency, ...AGING_BUCKETS.map(bucket => line[bucket] ? formatAmount(line[bucket], currency) : '—')])} /></div>}
-    <ReportTable headers={['Tracking', 'Customer', 'Date', 'Days unpaid', 'Invoice', 'Paid', 'Outstanding', 'Currency']} rows={[...rows].sort((a, b) => a.shipment.createdAt.localeCompare(b.shipment.createdAt)).map(row => [row.shipment.trackingNumber, row.customer?.company || row.customer?.name || '—', row.shipment.createdAt.slice(0, 10), String(Math.max(0, daysBetween(row.shipment.createdAt, today))), row.invoice.toLocaleString(), row.paid.toLocaleString(), row.balance.toLocaleString(), row.shipment.invoiceCurrency ?? row.shipment.currency])} />
-  </div>
-}
-function CustomerStatement({ customerId, shipments, payments, customers, extraCharges }: { customerId: string; shipments: ReturnType<typeof useAppStore.getState>['shipments']; payments: ReturnType<typeof useAppStore.getState>['payments']; customers: ReturnType<typeof useAppStore.getState>['customers']; extraCharges: ReturnType<typeof useAppStore.getState>['extraCharges'] }) { if (!customerId) return <p className="py-10 text-center text-sm text-slate-500">Select a customer to generate a statement.</p>; const customer = customers.find(item => item.id === customerId); const customerShipments = shipments.filter(item => item.customerId === customerId); const ids = new Set(customerShipments.map(item => item.id)); const rows = [...customerShipments.map(item => ({ date: item.createdAt.slice(0, 10), ref: item.trackingNumber, description: 'Invoice and billable cargo charges', amount: shipmentFinancialSummary(item.invoiceAmount ?? item.totalAmount, item.amountPaid, extraCharges.filter(charge => charge.shipmentId === item.id && charge.status === 'ACTIVE')).totalDue, currency: item.invoiceCurrency ?? item.currency })), ...payments.filter(item => item.shipmentId && ids.has(item.shipmentId)).map(item => ({ date: item.date, ref: item.receiptNumber, description: 'Payment received', amount: -item.amount, currency: item.currency }))].sort((a, b) => a.date.localeCompare(b.date)); return <><div className="mb-4 font-bold text-slate-900">{customer?.company || customer?.name}</div><ReportTable headers={['Date', 'Reference', 'Description', 'Amount', 'Currency']} rows={rows.map(row => [row.date, row.ref, row.description, row.amount.toLocaleString(), row.currency])} /></> }
-function PeriodTable({ rows, currency }: { rows: Array<{ period: string; revenue: number; expense: number; profit: number }>; currency: ReportingCurrency }) { return <ReportTable headers={['Period', 'Revenue', 'Expense', 'Profit']} rows={rows.map(row => [row.period, formatAmount(row.revenue, currency), formatAmount(row.expense, currency), formatAmount(row.profit, currency)])} /> }
-function ReportTable({ headers, rows }: { headers: string[]; rows: Array<Array<React.ReactNode>> }) { return <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm"><thead><tr className="border-b bg-slate-50">{headers.map(header => <th key={header} className="px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-slate-500">{header}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row, index) => <tr key={String(row[0]) + index}>{row.map((cell, cellIndex) => <td key={cellIndex} className={`px-3 py-2.5 ${cellIndex >= row.length - 2 ? 'tabular-nums' : ''}`}>{cell}</td>)}</tr>)}{!rows.length && <tr><td colSpan={headers.length} className="py-10 text-center text-slate-400">No posted records for this selection.</td></tr>}</tbody></table></div> }

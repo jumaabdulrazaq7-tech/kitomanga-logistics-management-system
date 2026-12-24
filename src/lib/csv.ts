@@ -17,7 +17,12 @@ export function toCsv(headers: string[], rows: CsvValue[][]): string {
 }
 
 export function downloadCsv(filename: string, headers: string[], rows: CsvValue[][]): void {
-  const blob = new Blob(['﻿', toCsv(headers, rows)], { type: 'text/csv;charset=utf-8;' })
+  downloadCsvText(filename, toCsv(headers, rows))
+}
+
+/** Downloads CSV text that is already built (reports with several tables). */
+export function downloadCsvText(filename: string, csv: string): void {
+  const blob = new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

@@ -41,6 +41,7 @@ Storage, Edge Functions). This is a **private, staff-only** application.
 | Invoices | Shipment Details, Documents | Immutable invoice numbers, corrections with revision history |
 | Payments & receipts | Payments, Shipment Details | Atomic, idempotent `record_payment()`; refunds |
 | Accounting & finance | Financial Reports | Double-entry journal, other income, voids |
+| Operations reports | Operations Reports | Cargo moved per day/week/month, customers, destinations, transit time; PDF and CSV |
 | Expenses | Expenses | Idempotent `record_expense()` |
 | Outstanding balances | Payments, Reports | Paid / Partially Paid / Unpaid |
 | CBM & weight calculator | Create Shipment | CBM from dimensions |
