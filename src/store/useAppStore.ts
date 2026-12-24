@@ -10,6 +10,7 @@ import type {
   CombinedInvoice, CreateCombinedInvoiceInput, CreateCombinedInvoicePaymentInput,
 } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
+import type { InvoiceChargeSave } from '../lib/invoiceCharges'
 import { combinedInvoiceErrorMessage, customerPaymentErrorMessage, paymentErrorMessage, statusErrorMessage, extraChargeErrorMessage, shipmentCreateErrorMessage } from '../lib/domainErrors'
 import {
   generateId, todayDate,
@@ -374,7 +375,7 @@ interface AppState {
 
   // Shipment CRUD
   /** shipmentDate (YYYY-MM-DD, not in the future) dates cargo received earlier; empty means today. */
-  addShipment: (data: Omit<Shipment, 'id' | 'trackingNumber' | 'invoiceNumber' | 'statusHistory' | 'createdAt' | 'updatedAt'> & { shipmentDate?: string }, requestId: string) => Promise<Shipment>
+  addShipment: (data: Omit<Shipment, 'id' | 'trackingNumber' | 'invoiceNumber' | 'statusHistory' | 'createdAt' | 'updatedAt'> & { shipmentDate?: string }, requestId: string, charges?: InvoiceChargeSave[]) => Promise<Shipment>
   updateShipment: (id: string, data: Partial<Shipment>) => Promise<void>
   correctShipmentInvoice: (id: string, changes: import('../lib/shipmentCorrection').ShipmentCorrection, reason: string, expectedRevision: number, requestId: string) => Promise<Shipment>
   /** Changes a saved shipment's date (reason recorded in Change History). */
@@ -412,6 +413,7 @@ interface AppState {
 
   // Cargo extra-charge CRUD (all writes go through audited RPCs)
   addCargoExtraCharge: (data: CargoExtraChargeInput) => Promise<CargoExtraCharge>
+  addInvoiceCharges: (shipmentId: string, charges: InvoiceChargeSave[]) => Promise<CargoExtraCharge[]>
   updateCargoExtraCharge: (id: string, data: CargoExtraChargeInput, reason: string) => Promise<CargoExtraCharge>
   deleteCargoExtraCharge: (id: string, reason: string) => Promise<void>
   getExtraChargesForShipment: (shipmentId: string) => CargoExtraCharge[]
@@ -565,16 +567,17 @@ export const useAppStore = create<AppState>()((set, get) => ({
   getCustomer: (id) => get().customers.find(c => c.id === id),
 
   // --- Shipments ---
-  addShipment: async (data, requestId) => {
+  addShipment: async (data, requestId, charges = []) => {
     // One server transaction (create_shipment() in
     // supabase/migrations/20261029120000_server_side_shipment_numbering.sql)
     // assigns the tracking and invoice numbers, saves the cargo items,
     // finalizes and posts the invoice. A failure saves nothing; repeating the
     // same requestId (double click / network retry) returns the shipment that
-    // was already created instead of creating another one.
+    // was already created instead of creating another one. Other charges are
+    // saved in the same transaction by create_shipment_with_charges().
     let result: any
     try {
-      const response = await supabase.rpc('create_shipment', {
+      const response = await supabase.rpc(charges.length ? 'create_shipment_with_charges' : 'create_shipment', {
         p_request_id: requestId,
         p_shipment: {
           status: data.status,
@@ -614,7 +617,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           chargeBasis: item.chargeBasis === 'PER_ITEM' ? 'PER_ITEM' : 'MEASUREMENT',
           ...(item.chargeBasis === 'PER_ITEM' ? { unitPrice: item.unitPrice, priceCurrency: item.priceCurrency ?? 'USD' } : {}),
         })),
-        p_finalize_invoice: Boolean(data.invoiceFinalizedAt),
+        ...(charges.length ? { p_charges: charges } : { p_finalize_invoice: Boolean(data.invoiceFinalizedAt) }),
       })
       if (response.error) throw response.error
       result = unwrapRpcRow(response.data)
@@ -626,7 +629,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
       throw new Error('The shipment could not be confirmed. Refresh the Shipments list before trying again.')
     }
     const shipment = mapShipment(result.shipment)
-    set(s => ({ shipments: [shipment, ...s.shipments.filter(existing => existing.id !== shipment.id)] }))
+    const savedCharges: CargoExtraCharge[] = (result.charges ?? []).map(mapCargoExtraCharge)
+    set(s => ({
+      shipments: [shipment, ...s.shipments.filter(existing => existing.id !== shipment.id)],
+      extraCharges: [...savedCharges, ...s.extraCharges.filter(existing => existing.shipmentId !== shipment.id)],
+    }))
     return shipment
   },
   correctShipmentInvoice: async (id, changes, reason, expectedRevision, requestId) => {
@@ -1041,6 +1048,21 @@ export const useAppStore = create<AppState>()((set, get) => ({
       return charge
     } catch (error) {
       console.error('[useAppStore] create cargo extra charge failed:', error)
+      throw new Error(extraChargeErrorMessage(error))
+    }
+  },
+
+  addInvoiceCharges: async (shipmentId, charges) => {
+    try {
+      const response = await supabase.rpc('add_invoice_charges', { p_shipment_id: shipmentId, p_charges: charges })
+      if (response.error) throw response.error
+      const saved = ((response.data ?? []) as any[]).map(mapCargoExtraCharge)
+      if (saved.length !== charges.length || saved.some(charge => charge.shipmentId !== shipmentId)) throw new Error('Cargo charge confirmation failed.')
+      const savedIds = new Set(saved.map(charge => charge.id))
+      set(s => ({ extraCharges: [...saved, ...s.extraCharges.filter(existing => !savedIds.has(existing.id))] }))
+      return saved
+    } catch (error) {
+      console.error('[useAppStore] add invoice charges failed:', error)
       throw new Error(extraChargeErrorMessage(error))
     }
   },

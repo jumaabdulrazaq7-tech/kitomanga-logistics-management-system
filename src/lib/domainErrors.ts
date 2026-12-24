@@ -89,6 +89,8 @@ export function extraChargeErrorMessage(error: unknown): string {
   if (text.includes('manager or admin') || text.includes('permission')) {
     return 'Only a Manager or Admin can change cargo charges.'
   }
+  if (text.includes('voided shipment')) return 'Charges cannot be added to a voided shipment.'
+  if (text.includes('charge request was already used')) return 'These charges were already saved. Refresh the page to see them.'
   if (text.includes('shipment not found') || text.includes('charge not found')) {
     return 'The shipment or charge is no longer available. Refresh the page and try again.'
   }
@@ -97,6 +99,9 @@ export function extraChargeErrorMessage(error: unknown): string {
 
 export function shipmentCreateErrorMessage(error: unknown): string {
   const text = technicalErrorText(error)
+  if (text.includes('cargo charge') || text.includes('charge amount') || text.includes('custom label')) {
+    return `${extraChargeErrorMessage(error)} The shipment was not created.`
+  }
   if (text.includes('already used to create shipment')) {
     return 'This shipment was already created from this form. Refresh the Shipments list to find it before creating another.'
   }

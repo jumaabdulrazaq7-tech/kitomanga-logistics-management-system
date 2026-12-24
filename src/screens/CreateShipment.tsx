@@ -3,9 +3,11 @@ import toast from 'react-hot-toast'
 import type { Screen } from '../App'
 import { findApplicableExchangeRate } from '../lib/exchangeRateService'
 import { calculateBaseAmount, calculateCbm, invoiceAmountWithItems, itemLineInCurrency, perItemAmountUsd, shipmentBaseAmountUsd, withUsdPrices, multiplyDecimal } from '../lib/pricing'
+import { filledInvoiceCharges, chargeInInvoiceCurrency, invoiceChargesError, invoiceChargesToSave, invoiceChargesTotal, type InvoiceChargeLine } from '../lib/invoiceCharges'
 import { useAppStore } from '../store/useAppStore'
 import { canUser, useAuthStore } from '../store/useAuthStore'
 import { useRatesStore } from '../store/useRatesStore'
+import InvoiceChargeLines from '../components/InvoiceChargeLines'
 import PageHeader from '../components/PageHeader'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { useShipmentDraftStore } from '../store/useShipmentDraftStore'
@@ -20,6 +22,7 @@ import {
   type ShipmentDraftForm,
 } from '../lib/shipmentDraft'
 import {
+  CARGO_EXTRA_CHARGE_LABELS,
   TANZANIA_CITIES,
   formatAmount,
   type Currency,
@@ -51,7 +54,7 @@ export default function CreateShipment({ onNavigate, draftId }: Props) {
 }
 
 function CreateShipmentForm({ onNavigate, draftId }: Props) {
-  const { customers, settings, addCustomer, addShipment } = useAppStore()
+  const { customers, settings, addCustomer, addShipment, getExtraChargesForShipment } = useAppStore()
   const { getShippingRate, exchangeRates } = useRatesStore()
   const currentUser = useAuthStore(state => state.currentUser)
   const saveDraftLocal = useShipmentDraftStore(state => state.saveLocal)
@@ -80,6 +83,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const [overrideReason, setOverrideReason] = useState(initial.overrideReason)
   const [invoiceCurrency, setInvoiceCurrency] = useState<Currency>(initial.invoiceCurrency)
   const [notes, setNotes] = useState(initial.notes)
+  const [charges, setCharges] = useState<InvoiceChargeLine[]>(initial.charges ?? [])
   // Empty = today. Cargo received earlier can be entered with its real date.
   const [shipmentDate, setShipmentDate] = useState(initial.shipmentDate ?? '')
   const businessDay = businessToday()
@@ -103,9 +107,9 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const draftForm = useMemo<ShipmentDraftForm>(() => ({
     version: 1, requestId: requestIdRef.current, step, customerId, customerSearch, newCustomer, shippingMethod,
     destinationCity, items, weightKg, totalCbm, dimensions, overrideEnabled, overrideRate, overrideReason,
-    invoiceCurrency, notes, ...(shipmentDate ? { shipmentDate } : {}),
+    invoiceCurrency, notes, ...(shipmentDate ? { shipmentDate } : {}), ...(charges.length ? { charges } : {}),
   }), [step, customerId, customerSearch, newCustomer, shippingMethod, destinationCity, items, weightKg, totalCbm,
-    dimensions, overrideEnabled, overrideRate, overrideReason, invoiceCurrency, notes, shipmentDate])
+    dimensions, overrideEnabled, overrideRate, overrideReason, invoiceCurrency, notes, shipmentDate, charges])
 
   // Autosave: every change is kept on this device at once and uploaded to the
   // server shortly after typing pauses, so the entry can be resumed anywhere.
@@ -185,6 +189,10 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   const tzsAmount = amountIn('TZS')
   const aedAmount = amountIn('AED')
   const invoiceAmount = amountIn(invoiceCurrency)
+  const canAddCharges = canUser(currentUser, 'extra_charges')
+  const chargeRates = { usdToTzs, usdToAed }
+  const chargeLines = canAddCharges ? filledInvoiceCharges(charges) : []
+  const totalDue = invoiceAmount ? Number(invoiceAmount) + invoiceChargesTotal(chargeLines, invoiceCurrency, chargeRates) : undefined
   const totalQuantity = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)
 
   function validateStep(index: number): string | null {
@@ -209,6 +217,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
     if (index === 5 && invoiceCurrency !== 'USD' && !invoiceAmount) {
       return `An exchange rate for ${invoiceCurrency} is not available. Please update Exchange Rates before generating this invoice.`
     }
+    if (index === 5) return invoiceChargesError(chargeLines, invoiceCurrency, chargeRates)
     return null
   }
 
@@ -319,7 +328,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
         notes,
         createdBy: currentUser.email,
         shipmentDate: shipmentDate && shipmentDate !== businessDay ? shipmentDate : undefined,
-      }, requestIdRef.current)
+      }, requestIdRef.current, invoiceChargesToSave(chargeLines, invoiceCurrency, chargeRates, effectiveShipmentDate))
       finishedRef.current = true
       removeDraft(draftId).catch(error => console.warn('[drafts] could not remove completed draft:', error))
       setCreatedShipment(shipment)
@@ -339,6 +348,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
   }
 
   if (createdShipment) {
+    const createdCharges = getExtraChargesForShipment(createdShipment.id)
     return (
       <PageShell title="Shipment Created Successfully" subtitle={createdShipment.trackingNumber}>
         <div className="mx-auto max-w-2xl rounded-2xl border border-emerald-200 bg-white p-4 sm:p-6">
@@ -351,7 +361,8 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
           {!allPerItem && <SummaryRow label={createdShipment.pricingUnit === 'KG' ? 'Weight' : 'Volume'} value={`${measurement} ${createdShipment.pricingUnit}`} />}
           {!allPerItem && <SummaryRow label="Shipping Rate" value={`USD ${createdShipment.appliedRateUsd} / ${createdShipment.pricingUnit}`} />}
           {hasPerItem && <SummaryRow label="Charged per piece" value={perItemSummary(perItemItems)} />}
-          <SummaryRow label="Invoice" value={formatAmount(createdShipment.invoiceAmount || 0, createdShipment.invoiceCurrency || 'USD')} />
+          {createdCharges.map(charge => <SummaryRow key={charge.id} label={charge.customLabel || CARGO_EXTRA_CHARGE_LABELS[charge.chargeType]} value={formatAmount(charge.amount, charge.currency)} />)}
+          <SummaryRow label="Invoice" value={formatAmount((createdShipment.invoiceAmount || 0) + createdCharges.reduce((sum, charge) => sum + charge.amount, 0), createdShipment.invoiceCurrency || 'USD')} />
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             <button onClick={() => onNavigate('shipment-detail', createdShipment.id)} className="primary-button min-h-11">View Shipment / Invoice</button>
             <button onClick={resetForAnotherShipment} className="secondary-button min-h-11">Create Another Shipment</button>
@@ -530,7 +541,14 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
                 <Metric label="TZS" value={tzsAmount ? formatAmount(Number(tzsAmount), 'TZS') : 'Not available'} />
                 <Metric label="AED" value={aedAmount ? formatAmount(Number(aedAmount), 'AED') : 'Not available'} />
               </div>
-              <div className="mt-5 flex flex-col gap-2 rounded-xl bg-navy-900 p-5 text-white sm:flex-row sm:justify-between"><span>Total Due</span><strong className="break-words text-xl">{invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : 'Rate required'}</strong></div>
+              {canAddCharges && (
+                <div className="border-t border-slate-200 pt-5">
+                  <h3 className="text-sm font-bold text-slate-800">Other charges on this invoice</h3>
+                  <p className="mb-3 text-sm text-slate-500">Optional. Each charge is printed on the customer's invoice and added to the total due.</p>
+                  <InvoiceChargeLines lines={charges} onChange={setCharges} invoiceCurrency={invoiceCurrency} rates={chargeRates} disabled={saving} />
+                </div>
+              )}
+              <div className="mt-5 flex flex-col gap-2 rounded-xl bg-navy-900 p-5 text-white sm:flex-row sm:justify-between"><span>Total Due</span><strong className="break-words text-xl" data-testid="wizard-total-due">{totalDue !== undefined ? formatAmount(totalDue, invoiceCurrency) : 'Rate required'}</strong></div>
             </Step>
           )}
 
@@ -540,7 +558,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
                 <ReviewCard title="Customer"><SummaryRow label="Name" value={selectedCustomer?.name || newCustomer.name} /><SummaryRow label="Phone" value={selectedCustomer?.phone || newCustomer.phone || '—'} /><SummaryRow label="Email" value={selectedCustomer?.email || newCustomer.email || '—'} /></ReviewCard>
                 <ReviewCard title="Shipping"><SummaryRow label="Method" value={shippingMethod} /><SummaryRow label="Destination" value={`${destinationCity}, Tanzania`} /><SummaryRow label="Shipment Date" value={effectiveShipmentDate === businessDay ? `${effectiveShipmentDate} (today)` : effectiveShipmentDate} />{!allPerItem && <SummaryRow label={pricingUnit} value={`${measurement} ${pricingUnit}`} />}</ReviewCard>
                 <ReviewCard title="Cargo Items">{items.map(item => <SummaryRow key={item.itemNumber} label={`${item.itemNumber}. ${item.description}`} value={item.chargeBasis === 'PER_ITEM' ? perItemLine(pricedItems[items.indexOf(item)]) : `${item.quantity} ${item.unit}`} />)}</ReviewCard>
-                <ReviewCard title="Pricing & Invoice">{!allPerItem && <SummaryRow label="Applied Rate" value={`USD ${appliedRate} / ${pricingUnit}`} />}{hasPerItem && <SummaryRow label="Charged per piece" value={perItemSummary(perItemItems)} />}<SummaryRow label="Base Value" value={`USD ${baseAmountUsd}`} /><SummaryRow label="Invoice Currency" value={invoiceCurrency} /><SummaryRow label="Invoice Total" value={invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : '—'} /><SummaryRow label="FX Rate Date" value={applicableFx?.rate.rateDate || 'Not required for USD'} /></ReviewCard>
+                <ReviewCard title="Pricing & Invoice">{!allPerItem && <SummaryRow label="Applied Rate" value={`USD ${appliedRate} / ${pricingUnit}`} />}{hasPerItem && <SummaryRow label="Charged per piece" value={perItemSummary(perItemItems)} />}<SummaryRow label="Base Value" value={`USD ${baseAmountUsd}`} /><SummaryRow label="Invoice Currency" value={invoiceCurrency} />{chargeLines.map(line => <SummaryRow key={line.id} label={line.chargeType === 'other' ? line.label.trim() : CARGO_EXTRA_CHARGE_LABELS[line.chargeType]} value={formatAmount(chargeInInvoiceCurrency(line, invoiceCurrency, chargeRates) ?? 0, invoiceCurrency)} />)}<SummaryRow label="Invoice Total" value={totalDue !== undefined ? formatAmount(totalDue, invoiceCurrency) : '—'} /><SummaryRow label="FX Rate Date" value={applicableFx?.rate.rateDate || 'Not required for USD'} /></ReviewCard>
               </div>
               <Field label="Shipment Date (date cargo was received)">
                 <input type="date" max={businessDay} value={effectiveShipmentDate} onChange={event => setShipmentDate(event.target.value === businessDay ? '' : event.target.value)} className="form-input max-w-xs" data-testid="shipment-date" />
@@ -555,7 +573,7 @@ function CreateShipmentForm({ onNavigate, draftId }: Props) {
               <div className="max-w-xl mx-auto text-center py-8">
                 <div className="text-4xl mb-4">✓</div>
                 <h3 className="text-xl font-bold text-slate-800">Ready to create shipment</h3>
-                <p className="text-sm text-slate-500 mt-2">Invoice: {invoiceAmount ? formatAmount(Number(invoiceAmount), invoiceCurrency) : '—'}</p>
+                <p className="text-sm text-slate-500 mt-2">Invoice: {totalDue !== undefined ? formatAmount(totalDue, invoiceCurrency) : '—'}</p>
                 <p className="text-xs text-slate-400 mt-1">Shipment and invoice numbers are assigned when saved.</p>
                 <button onClick={createShipment} disabled={saving} aria-busy={saving} className="primary-button mt-6 px-8 py-3 inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-70">
                   {saving && <svg className="size-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>}
