@@ -13,6 +13,7 @@ import { shipmentFinancialSummary } from './accounting'
 import { AGING_BUCKETS, agingByCurrency, type AgingBucket } from './aging'
 import { daysBetween } from './dashboardStats'
 import { reportFileName, type ReportSection } from './reportSection'
+import { currencyLedgers, formatBalance, ledgerSections, openInvoices, type LedgerEntry } from './customerLedger'
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -1207,6 +1208,67 @@ export async function generateCustomerStatementPDF(
   if (mode === 'view') return blobUrl(doc)
   doc.save(`statement-${customer.customerCode || customer.id}-${today}.pdf`)
   return ''
+}
+
+// ─── Consolidated Statement ───────────────────────────────────────────────────
+
+/**
+ * One statement for a chosen period: balance brought forward, everything
+ * billed and paid with a running balance, the closing balance, and the
+ * invoices still unpaid on the last day. Each currency is kept separate.
+ */
+export async function generateConsolidatedStatementPDF(
+  customer: Customer,
+  entries: LedgerEntry[],
+  period: { from: string; to: string },
+  settings: CompanySettings,
+  today: string,
+): Promise<string> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
+  const lastDay = period.to || today
+  const ledgers = currencyLedgers(entries, period)
+  const firstDay = period.from || entries[0]?.date || lastDay
+  let y = documentHeader(doc, settings, logo, 'STATEMENT', customer.customerCode || customer.name, [shortDate(today)])
+  y = partyColumns(doc, MARGIN, y, doc.internal.pageSize.getWidth() - MARGIN * 2, [
+    { heading: 'Customer', lines: [customer.company || customer.name, customer.company && customer.name !== customer.company ? customer.name : '', customer.phone, customer.email, [customer.address, customer.city].map(part => part?.trim()).filter(Boolean).join(', ')] },
+    { heading: 'Consolidated statement', lines: [`${shortDate(firstDay)} to ${shortDate(lastDay)}`, `Issued: ${shortDate(today)}`, customer.customerCode ? `Customer No: ${customer.customerCode}` : ''] },
+  ]) + 2
+
+  y = sectionTitle(doc, settings, y, 'Summary')
+  y = documentTable(doc, y, ['CURRENCY', 'OPENING BALANCE', 'INVOICES', 'EXTRA CHARGES', 'PAID', 'CLOSING BALANCE'],
+    ledgers.length
+      ? ledgers.map(ledger => [ledger.currency, formatBalance(ledger.opening, ledger.currency), formatAmount(ledger.invoiced, ledger.currency), formatAmount(ledger.charges, ledger.currency), formatAmount(ledger.paid, ledger.currency), formatBalance(ledger.closing, ledger.currency)])
+      : [[{ content: 'No transactions up to this date.', colSpan: 6, styles: { halign: 'center', textColor: MUTED } }]],
+    { rightAligned: ledgers.length ? [1, 2, 3, 4, 5] : undefined, totalRows: ledgers.map((_, index) => index), fontSize: 8.3 })
+  if (ledgers.some(ledger => ledger.opening < 0 || ledger.closing < 0 || ledger.entries.some(entry => entry.balance < 0))) {
+    y = note(doc, y, 'CR = credit: the customer has paid more than was billed up to that point.')
+  }
+
+  for (const section of ledgers.length ? ledgerSections(ledgers, period.from) : []) {
+    y = sectionTitle(doc, settings, y, section.title ?? '')
+    // Invoice / receipt and shipment number share a column so neither is broken over two lines.
+    y = documentTable(doc, y, ['DATE', 'REFERENCE / SHIPMENT', 'DESCRIPTION', 'DEBIT', 'CREDIT', 'BALANCE'],
+      section.rows.map(([date, reference, shipment, ...rest]) => [date && shortDate(date), [...new Set([reference, shipment])].filter(Boolean).join('\n'), ...rest]),
+      { rightAligned: [3, 4, 5], totalRows: section.totalRows, fontSize: 7.8, widths: { 0: 21, 1: 38, 3: 27, 4: 27, 5: 30 } })
+  }
+
+  const unpaid = openInvoices(entries, lastDay)
+  if (unpaid.length) {
+    y = sectionTitle(doc, settings, y, `Unpaid invoices on ${shortDate(lastDay)}`)
+    y = documentTable(doc, y, ['DATE', 'SHIPMENT NO.', 'INVOICE NO.', 'BILLED', 'PAID', 'BALANCE', 'DAYS'],
+      unpaid.map(row => [shortDate(row.date), row.trackingNumber, row.invoiceNumber || '—', formatAmount(row.billed, row.currency), formatAmount(row.paid, row.currency), formatAmount(row.balance, row.currency), String(Math.max(0, daysBetween(row.date, lastDay)))]),
+      { rightAligned: [3, 4, 5, 6], fontSize: 7.6 })
+    const aging = agingByCurrency(unpaid.map(row => ({ balance: row.balance, currency: row.currency, since: row.date })), lastDay)
+    y = sectionTitle(doc, settings, y, 'Unpaid for')
+    y = documentTable(doc, y, ['CURRENCY', ...AGING_BUCKETS.map(bucket => `${bucket} DAYS`)],
+      (Object.entries(aging) as Array<[Currency, Record<AgingBucket, number>]>).map(([currency, line]) => [currency, ...AGING_BUCKETS.map(bucket => line[bucket] ? formatAmount(line[bucket], currency) : '—')]),
+      { rightAligned: AGING_BUCKETS.map((_, index) => index + 1), fontSize: 8 })
+  }
+
+  paymentInformation(doc, settings, y)
+  pageFooters(doc, settings)
+  return blobUrl(doc)
 }
 
 // ─── Combined Invoice ─────────────────────────────────────────────────────────

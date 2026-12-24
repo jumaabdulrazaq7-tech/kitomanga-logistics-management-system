@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { AccountingAccount, PaymentRecord, Shipment } from '../types'
-import { balanceSheetGroups, customerStatementSection, incomeStatementGroups, incomeStatementSections, receivableSections, type ReceivableRow } from './financialReportSections.ts'
+import type { AccountingAccount, Customer, PaymentRecord, Shipment } from '../types'
+import { balanceSheetGroups, customerStatementSections, incomeStatementGroups, incomeStatementSections, receivableSections, type ReceivableRow } from './financialReportSections.ts'
 import type { balanceSheet, incomeStatement } from './accounting.ts'
 
 const line = (code: string, name: string, amount: number) => ({ account: { code, name } as AccountingAccount, debit: 0, credit: 0, balance: 0, amount })
@@ -41,6 +41,10 @@ test('receivables have both the aging and the invoice table', () => {
 test('the date range of a customer statement covers invoices and payments alike', () => {
   const shipments = ['2026-11-01', '2026-12-10'].map((createdAt, index) => ({ id: `s${index}`, customerId: 'c1', trackingNumber: `T${index}`, createdAt, currency: 'USD', totalAmount: 50, amountPaid: 0 })) as Shipment[]
   const payments = [{ shipmentId: 's0', date: '2026-12-12', receiptNumber: 'R1', amount: 20, currency: 'USD' }] as PaymentRecord[]
-  assert.equal(customerStatementSection('c1', shipments, payments, []).rows.length, 3)
-  assert.deepEqual(customerStatementSection('c1', shipments, payments, [], '2026-12-01').rows.map(row => row[1]), ['T1', 'R1'])
+  const customers = [{ id: 'c1', name: 'Asha', company: '' }] as Customer[]
+  assert.equal(customerStatementSections('c1', customers, shipments, payments, [])[0].rows.length, 4)
+  assert.deepEqual(customerStatementSections('c1', customers, shipments, payments, [], '2026-12-01')[0].rows.map(row => row[1]), ['', 'T1', 'R1', ''])
+  assert.deepEqual(customerStatementSections('', customers, shipments, payments, [], '2026-12-01')[0].rows, [
+    ['Asha', '—', 'USD', '$ 50.00', '$ 50.00', '$ 20.00', '$ 80.00'], ['Total', '', 'USD', '$ 50.00', '$ 50.00', '$ 20.00', '$ 80.00'],
+  ])
 })

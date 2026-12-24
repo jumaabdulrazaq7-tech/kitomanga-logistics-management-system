@@ -6,6 +6,17 @@
  * uses {} in order, or {1}, {2}… to reorder. See ./index.ts.
  */
 export const SW_EXACT: Record<string, string> = {
+  // Customer ledger and consolidated statement.
+  "Ledger": "Leja",
+  "Consolidated statement": "Taarifa ya Jumla ya Akaunti",
+  "Consolidated statement (PDF)": "Taarifa ya Jumla ya Akaunti (PDF)",
+  "Opening balance": "Salio la mwanzo",
+  "Closing balance": "Salio la mwisho",
+  "Balance brought forward": "Salio lililotangulia",
+  "Shipping invoice": "Ankara ya usafirishaji",
+  "Billed": "Iliyotozwa",
+  "All customers": "Wateja wote",
+  "Choose a customer above to see their full ledger.": "Chagua mteja hapo juu kuona leja yake yote.",
   // Operations Reports and PDF downloads of every report.
   "Operations Reports": "Ripoti za Uendeshaji",
   "How much cargo moved, for whom and how fast": "Mizigo kiasi gani imesafirishwa, ya nani na kwa muda gani",
@@ -509,7 +520,6 @@ export const SW_EXACT: Record<string, string> = {
   "Assets": "Mali",
   "Liabilities & Equity": "Madeni na Mtaji",
   "How long balances have been unpaid": "Muda ambao madeni hayajalipwa",
-  "Select a customer to generate a statement.": "Chagua mteja kutoa taarifa ya akaunti.",
   "Receipt #": "Namba ya Risiti",
   "Collected (": "Zilizokusanywa (",
   "All Methods": "Njia Zote",
@@ -1852,6 +1862,9 @@ export const SW_PATTERNS: [string, string][] = [
   ["Dispatched via packing list {}", "Imesafirishwa kupitia orodha ya upakiaji {}"],
   ["No cargo item found for \"{}\".", "Hakuna bidhaa ya mzigo iliyopatikana kwa \"{}\"."],
   ["Shipment date changed to {}.", "Tarehe ya mzigo imebadilishwa kuwa {}."],
+  ["Consolidated Statement — {} ({} to {})", "Taarifa ya Jumla ya Akaunti — {} ({} hadi {})"],
+  ["Payment received ({})", "Malipo yamepokelewa ({})"],
+  ["Ledger in {}", "Leja ya {}"],
   ["Customer Statement — {} ({})", "Taarifa ya Akaunti ya Mteja — {} ({})"],
   ["Exchange rates for {} saved.", "Viwango vya kubadilisha fedha vya {} vimehifadhiwa."],
   ["{} could not be prepared: {}", "{} haikuweza kuandaliwa: {}"],
