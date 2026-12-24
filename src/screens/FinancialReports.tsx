@@ -3,7 +3,7 @@ import { businessToday } from '../lib/businessDate'
 import { downloadCsvText } from '../lib/csv'
 import { reportFileName, sectionsToCsv, type ReportSection } from '../lib/reportSection'
 import {
-  amountSection, balanceSheetGroups, cashFlowRows, customerStatementSection, dashboardRows, expenseSection, incomeStatementGroups,
+  amountSection, balanceSheetGroups, cashFlowRows, customerStatementSections, dashboardRows, expenseSection, incomeStatementGroups,
   incomeStatementSections, integritySection, journalSection, ledgerSection, paymentSection, periodSection, receivableSections,
   shippingRevenueRows, trialBalanceSection, type AmountRow,
 } from '../lib/financialReportSections'
@@ -188,7 +188,7 @@ export default function FinancialReports() {
       case 'trial-balance': return [trialBalanceSection(trial, conversionCurrency)]
       case 'ledger': return [ledgerSection(ledger, conversionCurrency)]
       case 'receivables': case 'outstanding': return receivableSections(receivables, businessToday())
-      case 'customer-statement': return customerId ? [customerStatementSection(customerId, shipments, scopedPayments, extraCharges, from, to)] : []
+      case 'customer-statement': return customerStatementSections(customerId, customers, shipments, payments, extraCharges, from, to)
       case 'payments': return [paymentSection(scopedPayments, shipmentById, money)]
       case 'shipping-revenue': return [amountSection(shippingRevenueRows(shippingRevenue), conversionCurrency)]
       case 'daily': case 'monthly': return [periodSection(periodRows, conversionCurrency)]
@@ -199,19 +199,17 @@ export default function FinancialReports() {
   const isCurrentBalance = report === 'receivables' || report === 'outstanding'
 
   function exportCsv() {
-    if (!sections.length) { toast.error('Select a customer to generate a statement.'); return }
     downloadCsvText(reportFileName(title, businessToday()), sectionsToCsv(sections))
   }
 
   async function downloadPdf() {
-    if (!sections.length) { toast.error('Select a customer to generate a statement.'); return }
     setPdfBusy(true)
     try {
       const { downloadReportPDF } = await import('../lib/pdf')
       const account = report === 'ledger' ? accountById.get(selectedAccountId) : report === 'trial-balance' ? accountById.get(accountId) : undefined
       const customerScoped = ['receivables', 'outstanding', 'customer-statement'].includes(report)
       const details = [
-        `Currency: ${currencyLabel}`,
+        report === 'customer-statement' ? "Currency: each invoice's own currency" : `Currency: ${currencyLabel}`,
         customerScoped && statementCustomerName ? `Customer: ${statementCustomerName}` : '',
         account ? `Account: ${account.code} ${account.name}` : '',
         report === 'payments' && paymentMethod ? `Payment method: ${paymentMethod}` : '',
@@ -276,7 +274,7 @@ export default function FinancialReports() {
         {report === 'cash-flow' && <SimpleRows currency={conversionCurrency} rows={cashFlowRows(cash)} />}
         {report === 'shipping-revenue' && <SimpleRows currency={conversionCurrency} rows={shippingRevenueRows(shippingRevenue)} />}
         {report === 'ledger' && <select value={selectedAccountId} onChange={event => setAccountId(event.target.value)} className="form-input mb-4 max-w-sm print:hidden">{accounts.map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}</select>}
-        {report === 'customer-statement' && (customerId ? <div className="mb-4 font-bold text-slate-900" translate="no">{statementCustomerName}</div> : <p className="py-10 text-center text-sm text-slate-500">Select a customer to generate a statement.</p>)}
+        {report === 'customer-statement' && (customerId ? <div className="mb-4 font-bold text-slate-900" translate="no">{statementCustomerName}</div> : <p className="mb-4 text-sm text-slate-500">Choose a customer above to see their full ledger.</p>)}
         {!AMOUNT_LAYOUTS.includes(report) && <div className="space-y-4">{sections.map((section, index) => (
           <ReportTable key={section.title ?? index} section={section} action={report === 'journals' ? { header: 'Action', render: row => <button onClick={() => { setVoidTarget(journalRows[row].id); setVoidReason('') }} className="rounded-lg border border-red-200 px-2 py-1 text-xs font-bold text-red-600 print:hidden">Void</button> } : undefined} />
         ))}</div>}

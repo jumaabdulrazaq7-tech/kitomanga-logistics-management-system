@@ -2,10 +2,11 @@
 import type { CargoExtraCharge, Currency, Customer, ExchangeRate, ExchangeRatePolicy, Expense, JournalEntry, PaymentRecord, Shipment } from '../types'
 import { formatAmount } from '../types/index.ts'
 import {
-  convertFromUsdBase, shipmentFinancialSummary,
+  convertFromUsdBase,
   type accountLedger, type balanceSheet, type cashFlow, type incomeStatement, type reportIntegrity, type trialBalance, type ReportingCurrency,
 } from './accounting.ts'
 import { AGING_BUCKETS, agingByCurrency, type AgingBucket } from './aging.ts'
+import { allCustomersSection, currencyLedgers, ledgerEntriesByCustomer, ledgerSections } from './customerLedger.ts'
 import { daysBetween } from './dashboardStats.ts'
 import type { ReportSection } from './reportSection.ts'
 
@@ -159,22 +160,11 @@ export function receivableSections(rows: ReceivableRow[], today: string): Report
   return sections
 }
 
-export function customerStatementSection(customerId: string, shipments: Shipment[], payments: PaymentRecord[], extraCharges: CargoExtraCharge[], from = '', to = ''): ReportSection {
-  const own = shipments.filter(item => item.customerId === customerId)
-  const ids = new Set(own.map(item => item.id))
-  const rows = [
-    ...own.map(item => ({
-      date: item.createdAt.slice(0, 10), ref: item.trackingNumber, description: 'Invoice and billable cargo charges',
-      amount: shipmentFinancialSummary(item.invoiceAmount ?? item.totalAmount, item.amountPaid, extraCharges.filter(charge => charge.shipmentId === item.id && charge.status === 'ACTIVE')).totalDue,
-      currency: item.invoiceCurrency ?? item.currency,
-    })),
-    ...payments.filter(item => item.shipmentId && ids.has(item.shipmentId)).map(item => ({ date: item.date, ref: item.receiptNumber, description: 'Payment received', amount: -item.amount, currency: item.currency })),
-  ].filter(row => (!from || row.date >= from) && (!to || row.date <= to)).sort((a, b) => a.date.localeCompare(b.date))
-  return {
-    headers: ['Date', 'Reference', 'Description', 'Amount', 'Currency'],
-    rows: rows.map(row => [row.date, row.ref, row.description, row.amount.toLocaleString(), row.currency]),
-    numeric: [3],
-  }
+/** One customer's ledger, or a line for every customer when none is chosen. */
+export function customerStatementSections(customerId: string, customers: Customer[], shipments: Shipment[], payments: PaymentRecord[], extraCharges: CargoExtraCharge[], from = '', to = ''): ReportSection[] {
+  const entries = ledgerEntriesByCustomer(shipments, payments, extraCharges)
+  if (!customerId) return [allCustomersSection(customers, entries, { from, to })]
+  return ledgerSections(currencyLedgers(entries.get(customerId) ?? [], { from, to }), from)
 }
 
 export function periodSection(rows: Array<{ period: string; revenue: number; expense: number; profit: number }>, currency: ReportingCurrency): ReportSection {
