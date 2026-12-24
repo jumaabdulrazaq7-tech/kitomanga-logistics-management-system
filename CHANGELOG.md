@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Other charges on an invoice
+- Shipment Detail has an "Add Charges to Invoice" button: add one or several
+  charges at once (own name such as Transport, or a standard type), see the new
+  invoice total, and save. Each charge is its own line on the invoice PDF.
+- Create Shipment can add the same charges in the Currency step. The shipment,
+  invoice and charges are saved together or not at all, and drafts keep them.
+- A charge may be entered in USD, TZS or AED; it is converted to the invoice
+  currency at that invoice's exchange rate and the typed amount is kept as a note.
+- In "Add Cargo Extra Charge", the type "Other" now starts as billable to the
+  customer. Before, it started as a company expense and never reached the invoice.
+- Migration `20261224210000_invoice_charges.sql`.
+
 ### Reports as PDF and new Operations Reports
 - Every financial report has a Download PDF button that makes a branded A4 PDF
   (landscape for wide tables) with the period, currency and filters used.

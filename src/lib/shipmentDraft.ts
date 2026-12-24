@@ -1,4 +1,5 @@
 import type { Currency, ShipmentItem, ShipmentItemUnit, ShipmentType } from '../types'
+import { filledInvoiceCharges, parseInvoiceCharges, type InvoiceChargeLine } from './invoiceCharges.ts'
 
 // Unfinished shipment entries ("drafts"). The Create Shipment form is saved
 // as the person types, so leaving the page, closing the tab or signing out
@@ -34,6 +35,8 @@ export interface ShipmentDraftForm {
   notes: string
   /** Date the cargo was received (YYYY-MM-DD); empty means today. */
   shipmentDate?: string
+  /** Other charges to bill on the invoice. */
+  charges?: InvoiceChargeLine[]
 }
 
 export interface ShipmentDraft {
@@ -86,6 +89,7 @@ export function hasDraftContent(form: ShipmentDraftForm): boolean {
     form.overrideRate.trim() || form.overrideReason.trim() ||
     form.notes.trim() ||
     Boolean(form.shipmentDate) ||
+    filledInvoiceCharges(form.charges ?? []).length > 0 ||
     form.step > 0 ||
     form.shippingMethod !== empty.shippingMethod ||
     form.destinationCity !== empty.destinationCity ||
@@ -119,6 +123,7 @@ export function parseDraftForm(raw: unknown, fallbackRequestId: string): Shipmen
   const base = emptyDraftForm(text(data.requestId) || fallbackRequestId)
   const customer = record(data.newCustomer)
   const dims = record(data.dimensions)
+  const charges = parseInvoiceCharges(data.charges)
   const items = Array.isArray(data.items)
     ? data.items.map(record).map((item, index) => ({
       itemNumber: index + 1,
@@ -156,6 +161,7 @@ export function parseDraftForm(raw: unknown, fallbackRequestId: string): Shipmen
     invoiceCurrency: CURRENCIES.includes(data.invoiceCurrency as Currency) ? data.invoiceCurrency as Currency : base.invoiceCurrency,
     notes: text(data.notes),
     ...(/^\d{4}-\d{2}-\d{2}$/.test(text(data.shipmentDate)) ? { shipmentDate: text(data.shipmentDate) } : {}),
+    ...(charges.length ? { charges } : {}),
   }
 }
 

@@ -880,7 +880,7 @@ export const DEFAULT_CHARGE_DIRECTION: Record<CargoExtraChargeType, ChargeDirect
   warehouse: 'billable_to_customer',
   dg_packing: 'billable_to_customer',
   supplier_payment: 'company_expense',
-  other: 'company_expense',
+  other: 'billable_to_customer',
 }
 
 

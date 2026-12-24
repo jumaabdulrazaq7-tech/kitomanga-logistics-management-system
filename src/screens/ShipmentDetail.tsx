@@ -6,6 +6,7 @@ import { useAuthStore, canUser } from '../store/useAuthStore'
 import { CARGO_EXTRA_CHARGE_LABELS, CARGO_EXTRA_CHARGE_TYPES, DEFAULT_CHARGE_DIRECTION, formatAmount, paymentMethodOptions, shipmentStatusLabel, STATUS_MILESTONES } from '../types'
 import type { CargoExtraCharge, CargoExtraChargeType, ChargeDirection, CustomsType, Shipment, ShipmentStatus, StatusEventType } from '../types'
 import { StatusBadge, PaymentBadge } from '../components/StatusBadge'
+import InvoiceChargesModal from '../components/InvoiceChargesModal'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import EditShipmentModal from '../components/EditShipmentModal'
@@ -99,6 +100,7 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
   const [statusSaving, setStatusSaving] = useState(false)
   const statusSubmitGuard = useRef(false)
   const [chargeModal, setChargeModal] = useState(false)
+  const [invoiceChargesOpen, setInvoiceChargesOpen] = useState(false)
   const [editingCharge, setEditingCharge] = useState<CargoExtraCharge | null>(null)
   const [chargeDeleteTarget, setChargeDeleteTarget] = useState<CargoExtraCharge | null>(null)
   const [chargeForm, setChargeForm] = useState({
@@ -477,6 +479,9 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
             <button onClick={() => setEditModal(true)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><EditIcon /> Edit Shipment</button>
           )}
           <button onClick={() => { void generateInvoicePDF(shipment, customer, shipmentPayments, settings, shipmentExtraCharges, 'download').catch(() => toast.error('Invoice could not be generated. Please try again.')) }} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"><PrintIcon /> Print Invoice</button>
+          {canManageExtraCharges && !shipment.voidedAt && (
+            <button onClick={() => setInvoiceChargesOpen(true)} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><PlusCircleIcon /> Add Charges to Invoice</button>
+          )}
           <button onClick={() => setShareOpen('inv')} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-navy-200 px-3 text-xs font-semibold text-navy-700 hover:bg-navy-50"><ShareIcon /> Share Documents</button>
           {balance > 0 && (
             <button onClick={openPaymentModal} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-cargo-500 px-3 text-xs font-semibold text-white">
@@ -815,6 +820,8 @@ function ShipmentDetailContent({ shipmentId, onNavigate, shipment }: Props & { s
           </div>
         </div>
       </Modal>
+
+      {invoiceChargesOpen && <InvoiceChargesModal shipment={shipment} currentTotal={invoiceTotal} onClose={() => setInvoiceChargesOpen(false)} />}
 
       <Modal open={chargeModal} onClose={() => { if (!chargeBusy) { setChargeModal(false); setEditingCharge(null); setChargeErrors({}) } }} title={editingCharge ? 'Edit Cargo Extra Charge' : 'Add Cargo Extra Charge'}>
         <div className="space-y-3">
