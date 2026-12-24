@@ -14,6 +14,19 @@
   customer. Before, it started as a company expense and never reached the invoice.
 - Migration `20261224210000_invoice_charges.sql`.
 
+### Customer ledger and consolidated statement
+- Each customer profile has a Ledger tab: every invoice, billable extra charge
+  and payment in date order with a running balance, for any period, with one
+  ledger per currency. It ends at the same amount owed as the profile.
+- Consolidated statement: one PDF for the chosen period with the opening
+  balance, everything billed and paid, the closing balance, the invoices still
+  unpaid on the last day and how long they have been unpaid. It can be sent by
+  WhatsApp or email like other documents, and the ledger downloads as CSV.
+- Customer Statement (Financial Reports) now shows the same ledger, with
+  opening and closing balances, and lists every customer when none is chosen.
+  Voided shipments no longer appear in it, and the payment method filter no
+  longer changes its balance.
+
 ### Reports as PDF and new Operations Reports
 - Every financial report has a Download PDF button that makes a branded A4 PDF
   (landscape for wide tables) with the period, currency and filters used.

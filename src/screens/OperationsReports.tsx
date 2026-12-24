@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import PageHeader from '../components/PageHeader'
+import QuickDates from '../components/QuickDates'
 import ReportTable from '../components/ReportTable'
 import { businessToday } from '../lib/businessDate'
 import { downloadCsvText } from '../lib/csv'
 import {
   cargoInHandSections, customerCargoSections, destinationSections, formatReportDate, hasNoWeight, missingWeightSections,
-  movedInRange, movementSections, periodStart, receivedInRange, registerSections, transitSections, type PeriodGrouping,
+  movedInRange, movementSections, receivedInRange, registerSections, transitSections, type PeriodGrouping,
 } from '../lib/operationsReports'
 import { reportFileName, sectionsToCsv, type ReportSection } from '../lib/reportSection'
 import { useAppStore } from '../store/useAppStore'
@@ -27,23 +28,6 @@ type ReportId = typeof REPORTS[number]['id']
 const GROUPINGS: { value: PeriodGrouping; label: string }[] = [
   { value: 'day', label: 'Daily' }, { value: 'week', label: 'Weekly' }, { value: 'month', label: 'Monthly' },
 ]
-
-/** First and last day of quick date choices, in the company's time zone. */
-function quickRanges(today: string) {
-  const month = periodStart(today, 'month')
-  const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
-  const week = periodStart(today, 'week')
-  const lastWeekEnd = dayBefore(week)
-  const lastMonthEnd = dayBefore(month)
-  return [
-    { label: 'All dates', from: '', to: '' },
-    { label: 'This week', from: week, to: today },
-    { label: 'Last week', from: periodStart(lastWeekEnd, 'week'), to: lastWeekEnd },
-    { label: 'This month', from: month, to: today },
-    { label: 'Last month', from: periodStart(lastMonthEnd, 'month'), to: lastMonthEnd },
-    { label: 'This year', from: `${today.slice(0, 4)}-01-01`, to: today },
-  ]
-}
 
 export default function OperationsReports() {
   const { shipments, customers, settings } = useAppStore()
@@ -125,13 +109,7 @@ export default function OperationsReports() {
             <input type="date" aria-label="To date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} className="form-input" />
           </>}
         </div>
-        {usesDates && <div className="flex flex-wrap gap-2" role="group" aria-label="Quick dates">
-          {quickRanges(today).map(range => {
-            const active = range.from === from && range.to === to
-            return <button key={range.label} type="button" aria-pressed={active} onClick={() => { setFrom(range.from); setTo(range.to) }}
-              className={`min-h-9 rounded-lg border px-3 text-xs font-semibold ${active ? 'border-navy-900 bg-navy-900 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>{range.label}</button>
-          })}
-        </div>}
+        {usesDates && <QuickDates from={from} to={to} onChange={(nextFrom, nextTo) => { setFrom(nextFrom); setTo(nextTo) }} />}
       </div>
 
       {withoutKg > 0 && <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

@@ -1,10 +1,11 @@
 import type { StatementShipmentRow } from './pdf'
 import type { CargoExtraCharge, CombinedInvoice, CompanySettings, Customer, PackingAllocation, PackingBox, PackingList, PaymentRecord, Shipment } from '../types'
-import { pdfForUrl, releasePdfUrl, generateCombinedInvoicePDF, generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
+import { pdfForUrl, releasePdfUrl, generateCombinedInvoicePDF, generateConsolidatedStatementPDF, generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
 import { blobFromObjectUrl } from './documentShare'
 import type { ShareableDocument } from './documentShare'
 import { SHARE_DOCUMENT_LABELS, shareFileName } from './documentShareText'
 import type { ShareDocumentType } from './documentShareText'
+import type { LedgerEntry } from './customerLedger'
 
 async function fromViewUrl(make: () => Promise<string>): Promise<Blob> {
   const url = await make()
@@ -67,6 +68,15 @@ export function statementDocument(customer: Customer, rows: StatementShipmentRow
   const number = customer.customerCode || customer.name
   return { key: `stm-${customer.id}`, ...base('STATEMENT', number, customer), title: `Customer Statement — ${number} (${today})`, fileName: shareFileName('STATEMENT', `${number}-${today}`),
     build: () => fromViewUrl(() => generateCustomerStatementPDF(customer, rows, payments, settings, today, 'view')) }
+}
+
+/** One statement of everything billed and paid in a period, with the balances before and after it. */
+export function consolidatedStatementDocument(customer: Customer, entries: LedgerEntry[], period: { from: string; to: string }, settings: CompanySettings, today: string): ShareableDocument {
+  const number = customer.customerCode || customer.name
+  const from = period.from || entries[0]?.date || today
+  const to = period.to || today
+  return { key: `cstm-${customer.id}-${from}-${to}`, ...base('STATEMENT', number, customer), title: `Consolidated Statement — ${number} (${from} to ${to})`, fileName: shareFileName('STATEMENT', `${number}-${from}-to-${to}`),
+    build: () => fromViewUrl(() => generateConsolidatedStatementPDF(customer, entries, period, settings, today)) }
 }
 
 /** Every document for one shipment: invoice, goods received note, label and each payment receipt. */

@@ -882,6 +882,47 @@ try {
     await shot(page, '15-activity-log')
   })
 
+  await step('customer ledger ends at the amount owed and makes a consolidated statement', async () => {
+    await nav('Customers')
+    await page.locator('main table').getByTitle('Open customer profile').filter({ hasText: 'Demo Customer One' }).first().click()
+    await page.getByText('Amount owed').waitFor()
+    await page.getByRole('button', { name: 'Consolidated statement', exact: true }).click()
+    const ledger = page.getByTestId('customer-ledger')
+    await ledger.getByText('Closing balance').first().waitFor()
+    const [customer] = await backend.q("select id from public.customers where name = 'Demo Customer One'")
+    const owed = await backend.q(`select coalesce(s.invoice_currency, s.currency) as currency,
+        sum(coalesce(s.invoice_amount, s.total_amount) - s.amount_paid + coalesce((select sum(c.amount) from public.cargo_extra_charges c
+          where c.shipment_id = s.id and c.status = 'ACTIVE' and c.charge_direction = 'billable_to_customer'), 0))::float8 as balance
+      from public.shipments s where s.customer_id = $1 and s.voided_at is null group by 1`, [customer.id])
+    const text = await ledger.innerText()
+    for (const row of owed) {
+      const amount = Math.abs(row.balance).toLocaleString('en-US', row.currency === 'TZS' ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      if (!text.includes(amount)) throw new Error(`ledger does not end at ${row.currency} ${amount}`)
+    }
+    await shot(page, '23a-customer-ledger')
+    await ledger.getByRole('button', { name: 'This month' }).click()
+    await ledger.getByText('Balance brought forward').first().waitFor()
+    const [csv] = await Promise.all([page.waitForEvent('download'), ledger.getByRole('button', { name: 'Export Excel (CSV)' }).click()])
+    if (!/Closing balance/.test(fs.readFileSync(await csv.path(), 'utf8'))) throw new Error('ledger CSV has no closing balance')
+    await ledger.getByRole('button', { name: 'Consolidated statement (PDF)' }).click()
+    await page.getByText(/^Consolidated Statement — /).first().waitFor({ timeout: 15000 })
+    const [pdf] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: 'Download', exact: true }).first().click()])
+    await pdf.saveAs(path.join(outDir, 'consolidated-statement.pdf'))
+    if (fs.readFileSync(path.join(outDir, 'consolidated-statement.pdf')).subarray(0, 5).toString() !== '%PDF-') throw new Error('statement is not a PDF')
+    await page.getByRole('button', { name: 'Close' }).click()
+    await ledger.getByRole('button', { name: /WhatsApp \/ Email/ }).click()
+    await page.getByRole('dialog').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('aside').getByRole('button', { name: 'SW', exact: true }).click()
+    await ledger.getByText('Salio la mwisho').first().waitFor()
+    await shot(page, '23b-sw-customer-ledger')
+    await page.locator('aside').getByRole('button', { name: 'EN', exact: true }).click()
+    await nav('Financial Reports')
+    await page.locator('main select').first().selectOption('customer-statement')
+    await page.getByText('All customers', { exact: true }).waitFor()
+    await shot(page, '23c-all-customers-statement')
+  })
+
   await step('Kiswahili switch translates every screen and English comes back', async () => {
     const seen = new Set()
     const collect = async () => {

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useAppStore } from '../store/useAppStore'
 import { useAuthStore } from '../store/useAuthStore'
 import { hasPermission } from '../lib/permissions'
 import { customerAccountSummary, isCountedPayment, isCustomerPayment } from '../lib/customerAccount'
+import { ledgerEntriesByCustomer } from '../lib/customerLedger'
 import { generateCustomerStatementPDF, type StatementShipmentRow } from '../lib/pdf'
 import { combinedInvoiceDocument, grnDocument, invoiceDocument, labelDocument, packingListDocument, paymentReceiptDocument, statementDocument } from '../lib/shareableDocuments'
 import type { ShareableDocument } from '../lib/documentShare'
@@ -18,13 +19,14 @@ import PDFViewer from '../components/PDFViewer'
 import ShareDocumentDialog, { ShareIcon } from '../components/ShareDocumentDialog'
 import BulkShareDialog from '../components/BulkShareDialog'
 import CustomerPaymentModal from '../components/CustomerPaymentModal'
+import CustomerLedger from '../components/CustomerLedger'
 import CombinedInvoiceModal from '../components/CombinedInvoiceModal'
 import Modal from '../components/Modal'
 import type { Screen } from '../App'
 
 interface Props { customerId: string; onNavigate: (s: Screen, id?: string) => void }
 
-type Tab = 'shipments' | 'combined' | 'payments' | 'documents' | 'charges'
+type Tab = 'shipments' | 'ledger' | 'combined' | 'payments' | 'documents' | 'charges'
 type DocKind = 'statement' | 'combined-invoice' | 'invoice' | 'grn' | 'receipt' | 'label' | 'packing-list'
 
 interface DocRow {
@@ -93,6 +95,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     loadCombinedInvoices(customer.id).catch(error => console.error('[CustomerProfile] combined invoices could not be loaded:', error))
   }, [customer.id, canSeePayments, loadCombinedInvoices])
 
+  const tabsRef = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<Tab>('shipments')
   const [loadingDoc, setLoadingDoc] = useState<string | null>(null)
   const [viewer, setViewer] = useState<{ url: string; title: string; download: () => void } | null>(null)
@@ -123,6 +126,8 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   const customerPayments = useMemo(() => payments
     .filter(payment => isCustomerPayment(payment, shipmentIds))
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), [payments, shipmentIds])
+
+  const ledgerEntries = useMemo(() => ledgerEntriesByCustomer(summary.rows.map(row => row.shipment), payments, extraCharges).get(customer.id) ?? [], [summary.rows, payments, extraCharges, customer.id])
 
   const customerCharges = useMemo(() => extraCharges
     .filter(charge => shipmentIds.has(charge.shipmentId) && charge.status === 'ACTIVE' && charge.direction === 'billable_to_customer')
@@ -181,6 +186,12 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     } finally {
       setLoadingDoc(null)
     }
+  }
+
+  /** The consolidated statement is made on the Ledger tab, where the period is chosen. */
+  function openLedger() {
+    setTab('ledger')
+    tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
 
   const owed = Object.fromEntries((Object.entries(summary.byCurrency) as Array<[Currency, { outstanding: number }]>).map(([currency, totals]) => [currency, totals.outstanding]))
@@ -378,6 +389,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
 
   const tabs: Array<{ key: Tab; label: string; count: number; show: boolean }> = [
     { key: 'shipments', label: 'Shipments', count: summary.shipmentCount, show: true },
+    { key: 'ledger', label: 'Ledger', count: ledgerEntries.length, show: canSeePayments },
     { key: 'combined', label: 'Combined Invoices', count: combinedInvoices.length, show: canSeePayments },
     { key: 'payments', label: 'Payments', count: customerPayments.length, show: canSeePayments },
     { key: 'documents', label: 'Documents', count: documents.length, show: true },
@@ -415,6 +427,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
                 {canRecordPayments && totalOutstanding.length > 0 && <button type="button" onClick={() => setPayOpen(true)} className="inline-flex min-h-10 items-center rounded-lg bg-cargo-500 px-3 text-xs font-semibold text-white hover:opacity-90" data-testid="pay-customer-balance">Pay full balance</button>}
                 {canRecordPayments && summary.unpaidShipmentCount > 0 && <button type="button" onClick={() => setCombineOpen(true)} className="inline-flex min-h-10 items-center rounded-lg px-3 text-xs font-semibold text-white hover:opacity-90" style={{ backgroundColor: 'var(--kml-navy)' }} data-testid="combine-invoices">Combine invoices</button>}
                 <button type="button" onClick={openStatement} disabled={loadingDoc === 'statement'} className="secondary-button min-h-10 text-xs">{loadingDoc === 'statement' ? 'Preparing…' : 'Statement (PDF)'}</button>
+                <button type="button" onClick={openLedger} className="secondary-button min-h-10 text-xs">Consolidated statement</button>
                 {balanceWhatsapp && <a href={balanceWhatsapp} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center rounded-lg border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Send balance on WhatsApp</a>}
               </div>
             )}
@@ -450,7 +463,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
       </section>
 
       {/* Tabs */}
-      <div className="mb-3 flex gap-1 overflow-x-auto">
+      <div ref={tabsRef} className="mb-3 flex gap-1 overflow-x-auto">
         {tabs.filter(t => t.show).map(t => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`flex min-h-11 items-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-sm font-semibold transition-colors ${tab === t.key ? 'text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'}`} style={tab === t.key ? { backgroundColor: 'var(--kml-navy)' } : undefined}>
             {t.label}
@@ -599,6 +612,10 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
               ))}
             </ul>
           </div>
+        )}
+
+        {tab === 'ledger' && canSeePayments && (
+          <CustomerLedger customer={customer} entries={ledgerEntries} settings={settings} canExport={can('reports.export')} onShowPdf={showPdf} onShare={setShareOne} />
         )}
 
         {tab === 'charges' && (
