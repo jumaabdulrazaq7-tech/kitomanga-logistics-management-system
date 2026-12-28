@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Accounts as a list or a T account, with direct Dr / Cr entries
+- New Finance > Accounts (Dr / Cr) screen with every customer and, for Admins
+  and Managers, the company's own accounts (Cash, Bank, expenses, capital...).
+  Each opens as a list or as a T account; the choice is remembered. The Ledger
+  tab on Customer Profile has the same choice.
+- Customer account: type a payment on the Cr side (oldest invoices first, with
+  receipts, Cash or Bank debited) or a charge on the Dr side (added to the
+  chosen invoice).
+- Company accounts: type on either side and choose the other account;
+  `post_account_entry()` (migration 20261228210000) posts both sides. An
+  expense paid from Cash or Bank also shows on the Expenses screen. Customer
+  balances and cargo revenue take no direct entries, so they always agree with
+  the invoices.
+- The books are now read page by page, so more than 1,000 journal lines no
+  longer leave figures out.
+
 ### Other charges on an invoice
 - Shipment Detail has an "Add Charges to Invoice" button: add one or several
   charges at once (own name such as Transport, or a standard type), see the new
