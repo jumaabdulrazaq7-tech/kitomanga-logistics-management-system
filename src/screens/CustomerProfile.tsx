@@ -615,7 +615,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
         )}
 
         {tab === 'ledger' && canSeePayments && (
-          <CustomerLedger customer={customer} entries={ledgerEntries} settings={settings} canExport={can('reports.export')} onShowPdf={showPdf} onShare={setShareOne} />
+          <CustomerLedger customer={customer} entries={ledgerEntries} rows={summary.rows} settings={settings} canExport={can('reports.export')} onShowPdf={showPdf} onShare={setShareOne} />
         )}
 
         {tab === 'charges' && (

@@ -923,6 +923,81 @@ try {
     await shot(page, '23c-all-customers-statement')
   })
 
+  await step('accounts open as a T account and take Dr / Cr entries that post both sides', async () => {
+    await backend.seed(async () => {
+      await backend.q(`insert into public.customers(id,name,company,phone,email,address,city,created_at,updated_at)
+        values('cus-juma','JUMA','','+255 700 000 003','',' ','Dar es Salaam',current_date::text,current_date::text)`)
+      for (const amount of [1200000, 800000]) {
+        await backend.q('select public.create_shipment($1::uuid,$2::jsonb,$3::jsonb)', [crypto.randomUUID(), JSON.stringify({
+          status: 'RECEIVED', shipmentType: 'Air Cargo', cargoCategory: 'General Cargo', serviceType: 'Air Cargo', customerId: 'cus-juma',
+          origin: 'Dubai, UAE', destination: 'Tanzania', destinationCity: 'Dar es Salaam', description: 'Synthetic sample cargo', weightKg: 40, volumeCbm: 0, pcs: 1,
+          shippingRate: 'USD 10 / KG', baseRate: amount, otherCharges: 0, discount: 0, totalAmount: amount, currency: 'TZS',
+          customerNameSnapshot: 'JUMA', customerPhoneSnapshot: '+255 700 000 003', customerEmailSnapshot: '', pricingUnit: 'KG', standardRateUsd: 10, appliedRateUsd: 10, rateOverridden: false,
+          baseCurrency: 'USD', baseAmountUsd: amount / 2600, usdToTzsRateUsed: 2600, usdToAedRateUsed: 3.6725, selectedExchangeRate: 2600, exchangeRateDate: new Date().toISOString().slice(0, 10),
+          invoiceCurrency: 'TZS', invoiceAmount: amount, notes: '', createdBy: ADMIN_EMAIL,
+        }), JSON.stringify([{ itemNumber: 1, description: 'Box', quantity: 1, unit: 'BOX', sortOrder: 0 }])])
+      }
+      await backend.q("insert into public.exchange_rates(rate_date,base_currency,usd_to_tzs,usd_to_aed,source) values(current_date - 1,'USD',2600,3.6725,'MANUAL') on conflict do nothing").catch(() => {})
+    })
+    await page.reload()
+    await page.locator('.desktop-topbar').waitFor({ timeout: 15000 })
+    await nav('Accounts (Dr / Cr)')
+    await page.getByPlaceholder('Search accounts…').fill('juma')
+    await page.getByText('TZS 2,000,000 Dr').waitFor()
+    await shot(page, '24a-accounts')
+    await page.getByRole('button', { name: 'JUMA' }).click()
+    await page.getByTestId('customer-ledger').getByRole('button', { name: 'T account (Dr / Cr)' }).click()
+    const t = page.getByTestId('t-account-TZS')
+    await t.getByRole('button', { name: '+ Enter payment (Cr)' }).click()
+    const form = page.getByTestId('entry-form-Cr')
+    await form.getByLabel('Amount (TZS)').fill('2000001')
+    await form.getByRole('button', { name: 'Post entry' }).click()
+    await form.getByText('The most this customer owes is TZS 2,000,000.').waitFor()
+    await form.getByLabel('Amount (TZS)').fill('200000')
+    await page.locator('aside').getByRole('button', { name: 'SW', exact: true }).click()
+    await t.scrollIntoViewIfNeeded()
+    await shot(page, '24b-sw-t-account-entry')
+    await page.locator('aside').getByRole('button', { name: 'EN', exact: true }).click()
+    await form.getByRole('button', { name: 'Post entry' }).click()
+    await t.getByText('Balance c/d').waitFor()
+    if (!/Balance c\/d\s+TZS 1,800,000/.test(await t.getByLabel('Credit side').innerText())) throw new Error('balance carried down is not 1,800,000')
+    if (!/Total\s+TZS 2,000,000/.test(await t.getByLabel('Credit side').innerText())) throw new Error('Cr side does not total 2,000,000')
+    await t.getByRole('button', { name: '+ Enter charge (Dr)' }).click()
+    await page.getByTestId('entry-form-Dr').getByLabel('Amount (TZS)').fill('50000')
+    await page.getByTestId('entry-form-Dr').getByLabel('Details').fill('Transport')
+    await page.getByTestId('entry-form-Dr').getByRole('button', { name: 'Post entry' }).click()
+    await t.getByText('TZS 1,850,000').first().waitFor()
+    await page.locator('aside').getByRole('button', { name: 'SW', exact: true }).click()
+    await page.waitForTimeout(3500) // let the messages close
+    await t.scrollIntoViewIfNeeded()
+    await shot(page, '24c-sw-t-account-paid')
+    await page.locator('aside').getByRole('button', { name: 'EN', exact: true }).click()
+    const [paid] = await backend.q("select sum(amount)::float8 as total, count(p.accounting_journal_entry_id)::int as posted from public.payment_records p join public.shipments s on s.id = p.shipment_id where s.customer_id = 'cus-juma'")
+    if (paid.total !== 200000 || paid.posted !== 1) throw new Error(`payment not saved once: ${JSON.stringify(paid)}`)
+
+    await page.getByRole('button', { name: '← All accounts' }).click()
+    await page.getByRole('button', { name: 'Company accounts' }).click()
+    await page.getByRole('button', { name: /1000.*Cash/ }).click()
+    const cash = page.getByTestId('book-account')
+    await cash.getByText('JUMA').first().waitFor()
+    await cash.getByRole('button', { name: '+ Enter on Cr side' }).click()
+    await cash.getByLabel('Amount (TZS)').fill('30000')
+    await cash.getByLabel('Details').fill('Synthetic fuel')
+    await cash.getByRole('button', { name: 'Post entry' }).click()
+    await cash.getByText('Choose the account on the other side.').waitFor()
+    await cash.getByLabel('Account to debit').selectOption('5030')
+    await cash.getByRole('button', { name: 'Post entry' }).click()
+    await cash.getByLabel('Credit side').getByRole('listitem').filter({ hasText: 'Fuel Expense' }).waitFor()
+    await page.locator('aside').getByRole('button', { name: 'SW', exact: true }).click()
+    await page.waitForTimeout(3500)
+    await shot(page, '24d-sw-cash-account')
+    await page.locator('aside').getByRole('button', { name: 'EN', exact: true }).click()
+    await page.getByRole('group', { name: 'How to show the account' }).getByRole('button', { name: 'List', exact: true }).click()
+    await cash.getByRole('columnheader', { name: 'Other account' }).waitFor()
+    await nav('Expenses')
+    await page.getByText('Synthetic fuel').first().waitFor()
+  })
+
   await step('Kiswahili switch translates every screen and English comes back', async () => {
     const seen = new Set()
     const collect = async () => {
@@ -998,6 +1073,19 @@ try {
     await page.getByLabel('Choose report').selectOption('movement')
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     await shot(page, '22d-operations-mobile')
+    if (overflow > 1) throw new Error(`overflow ${overflow}px`)
+  })
+
+  await step('a T account fits on a phone', async () => {
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await nav('Accounts (Dr / Cr)')
+    await page.getByPlaceholder('Search accounts…').fill('juma')
+    await page.getByRole('button', { name: 'JUMA' }).click()
+    await page.getByRole('button', { name: 'T account (Dr / Cr)' }).click()
+    await page.getByRole('button', { name: '+ Enter payment (Cr)' }).click()
+    await page.getByTestId('t-account-TZS').scrollIntoViewIfNeeded()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    await page.getByTestId('t-account-TZS').screenshot({ path: path.join(outDir, '24e-t-account-mobile.png') })
     if (overflow > 1) throw new Error(`overflow ${overflow}px`)
   })
 

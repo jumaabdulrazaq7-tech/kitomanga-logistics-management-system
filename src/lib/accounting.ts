@@ -150,6 +150,14 @@ export function cashFlow(dataset: AccountingDataset, from?: string, to?: string)
   const scoped = postedDataset(dataset, from, to)
   const cashAccountIds = new Set(dataset.accounts.filter(account => ['1000', '1010'].includes(account.code)).map(account => account.id))
   const byEntry = new Map(scoped.entries.map(entry => [entry.id, entry]))
+  // A direct (MANUAL) entry is operating cash only when its other side is an
+  // income or expense account; capital, loans and Cash-to-Bank moves are not.
+  const typeById = new Map(dataset.accounts.map(account => [account.id, account.accountType]))
+  const manualKind = new Map<string, 'REVENUE' | 'EXPENSE'>()
+  for (const line of scoped.lines) {
+    const type = typeById.get(line.accountId)
+    if ((type === 'REVENUE' || type === 'EXPENSE') && byEntry.get(line.journalEntryId)?.referenceType === 'MANUAL') manualKind.set(line.journalEntryId, type)
+  }
   let customerReceipts = 0
   let otherIncome = 0
   let expensePayments = 0
@@ -161,6 +169,8 @@ export function cashFlow(dataset: AccountingDataset, from?: string, to?: string)
     if (entry.referenceType === 'PAYMENT') customerReceipts += movement
     else if (entry.referenceType === 'OTHER_INCOME') otherIncome += movement
     else if (entry.referenceType === 'EXPENSE' || entry.referenceType === 'EXTRA_CHARGE') expensePayments += -movement
+    else if (manualKind.get(entry.id) === 'REVENUE') otherIncome += movement
+    else if (manualKind.get(entry.id) === 'EXPENSE') expensePayments += -movement
   }
   return {
     customerReceipts: money(customerReceipts),

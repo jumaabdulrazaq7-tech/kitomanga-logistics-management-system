@@ -1,5 +1,7 @@
 import { create } from 'zustand'
+import { fetchAllRows } from '../lib/fetchAll'
 import { supabase } from '../lib/supabase'
+import { useAppStore } from './useAppStore'
 import type {
   AccountingAccount,
   Currency,
@@ -87,6 +89,17 @@ interface OtherIncomeInput {
   reference?: string
 }
 
+/** A Dr / Cr entry typed on an account. The amount goes on both sides. */
+export interface AccountEntryInput {
+  debitAccountCode: string
+  creditAccountCode: string
+  amount: number
+  currency: Currency
+  date: string
+  description: string
+  idempotencyKey: string
+}
+
 interface AccountingState {
   available: boolean
   loaded: boolean
@@ -96,6 +109,7 @@ interface AccountingState {
   otherIncome: OtherIncome[]
   loadAccounting: () => Promise<void>
   createOtherIncome: (input: OtherIncomeInput) => Promise<void>
+  postAccountEntry: (input: AccountEntryInput) => Promise<JournalEntry>
   voidEntry: (entryId: string, reason: string) => Promise<void>
   setAccountActive: (accountId: string, active: boolean) => Promise<void>
 }
@@ -110,10 +124,12 @@ export const useAccountingStore = create<AccountingState>()((set, get) => ({
 
   loadAccounting: async () => {
     const [accounts, entries, lines, income] = await Promise.all([
-      supabase.from('accounting_accounts').select('*').order('code'),
-      supabase.from('journal_entries').select('*').order('entry_date', { ascending: false }).order('entry_number', { ascending: false }),
-      supabase.from('journal_lines').select('*').order('created_at'),
-      supabase.from('other_income').select('*').order('income_date', { ascending: false }),
+      // Read page by page: Supabase returns at most 1,000 rows per request, and
+      // an account with lines missing would show a wrong balance.
+      fetchAllRows<any>(() => supabase.from('accounting_accounts').select('*').order('code').order('id')),
+      fetchAllRows<any>(() => supabase.from('journal_entries').select('*').order('entry_date', { ascending: false }).order('entry_number', { ascending: false }).order('id')),
+      fetchAllRows<any>(() => supabase.from('journal_lines').select('*').order('created_at').order('id')),
+      fetchAllRows<any>(() => supabase.from('other_income').select('*').order('income_date', { ascending: false }).order('id')),
     ])
     const unavailable = [accounts, entries, lines, income].some(result => result.error)
     if (unavailable) {
@@ -143,6 +159,26 @@ export const useAccountingStore = create<AccountingState>()((set, get) => ({
     })
     if (result.error) throw new Error(result.error.message)
     await get().loadAccounting()
+  },
+
+  postAccountEntry: async input => {
+    const result = await supabase.rpc('post_account_entry', {
+      p_debit_account_code: input.debitAccountCode,
+      p_credit_account_code: input.creditAccountCode,
+      p_amount: input.amount,
+      p_currency: input.currency,
+      p_entry_date: input.date,
+      p_description: input.description,
+      p_idempotency_key: input.idempotencyKey,
+    })
+    if (result.error) throw new Error(result.error.message)
+    const row: any = Array.isArray(result.data) ? result.data[0] : result.data
+    if (!row?.id) throw new Error('The entry was not confirmed. Refresh and check the account before trying again.')
+    const entry = mapEntry(row)
+    await get().loadAccounting()
+    // An expense typed here is also a row on the Expenses screen.
+    if (entry.referenceType === 'EXPENSE') void useAppStore.getState().loadAll({ silent: true }).catch(error => console.error('[useAccountingStore] refresh after expense entry failed:', error))
+    return entry
   },
 
   voidEntry: async (entryId, reason) => {

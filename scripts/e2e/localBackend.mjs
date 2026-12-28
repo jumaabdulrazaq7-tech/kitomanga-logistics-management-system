@@ -275,5 +275,8 @@ export async function createBackend() {
     return null
   }
 
-  return { db, q, handle, handleBinary, sentEmails, files, close: () => db.close() }
+  /** Runs `fn` as the signed-in admin, in turn with the page's own requests. */
+  const seed = fn => { const run = queue.then(() => asAdmin(fn)); queue = run.catch(() => {}); return run }
+
+  return { db, q, seed, handle, handleBinary, sentEmails, files, close: () => db.close() }
 }

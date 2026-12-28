@@ -32,6 +32,7 @@ const Customers = lazy(() => import('./screens/Customers'))
 const CustomerProfile = lazy(() => import('./screens/CustomerProfile'))
 const Storage = lazy(() => import('./screens/Storage'))
 const Payments = lazy(() => import('./screens/Payments'))
+const Accounts = lazy(() => import('./screens/Accounts'))
 const Expenses = lazy(() => import('./screens/Expenses'))
 const Settings = lazy(() => import('./screens/Settings'))
 const AgentConnections = lazy(() => import('./screens/AgentConnections'))
@@ -58,6 +59,7 @@ export type Screen =
   | 'customer-detail'
   | 'storage'
   | 'payments'
+  | 'accounts'
   | 'expenses'
   | 'reports'
   | 'operations-reports'
@@ -88,6 +90,7 @@ const NAV_GROUPS: NavGroup[] = [
   ] },
   { id: 'finance', label: 'Finance', icon: WalletIcon, items: [
     { id: 'payments', label: 'Payments', icon: ReceiptIcon, screen: 'payments', permission: 'payments.view' },
+    { id: 'accounts', label: 'Accounts (Dr / Cr)', icon: ListIcon, screen: 'accounts', permission: 'payments.view' },
     { id: 'expenses', label: 'Expenses', icon: WalletIcon, screen: 'expenses', permission: 'expenses.view' },
     { id: 'reports', label: 'Financial Reports', icon: ChartIcon, screen: 'reports', permission: 'reports.view' },
     { id: 'agents', label: 'Agents & Approvals', icon: ShieldIcon, screen: 'agents', permission: 'payments.view' },
@@ -119,6 +122,7 @@ const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
   storage: 'packing.view',
   'item-detail': 'packing.view',
   payments: 'payments.view',
+  accounts: 'payments.view',
   expenses: 'expenses.view',
   reports: 'reports.view',
   'operations-reports': 'reports.view',
@@ -141,6 +145,7 @@ const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>>
   storage: { title: 'Storage', eyebrow: 'Warehouse inventory' },
   'item-detail': { title: 'Item Details', eyebrow: 'Cargo item' },
   payments: { title: 'Payments', eyebrow: 'Payment records' },
+  accounts: { title: 'Accounts (Dr / Cr)', eyebrow: 'Customer and company accounts' },
   expenses: { title: 'Expenses', eyebrow: 'Financial operations' },
   reports: { title: 'Financial Reports', eyebrow: 'Business performance' },
   'operations-reports': { title: 'Operations Reports', eyebrow: 'Cargo performance' },
@@ -427,6 +432,7 @@ export default function App() {
           {screen === 'customer-detail' && <CustomerProfile customerId={activeCustomerId || ''} onNavigate={navigate} />}
           {screen === 'storage' && <Storage onNavigate={navigate} />}
           {screen === 'payments' && <Payments onNavigate={navigate} />}
+          {screen === 'accounts' && <Accounts onNavigate={navigate} />}
           {screen === 'expenses' && <Expenses onNavigate={navigate} />}
           {screen === 'settings' && <Settings onNavigate={navigate} />}
           {screen === 'agents' && <AgentConnections />}
