@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Work in the app by telling ChatGPT or Claude what to do
+- New Edge Function `ai-assistant`: a remote MCP server that an Admin or Manager
+  adds in ChatGPT or Claude, whichever they choose, and signs in to with their
+  own account. The assistant can look up customers, shipments, balances and entries, and save
+  customers, shipments, invoice charges, payments, expenses, Dr / Cr entries,
+  status changes and exchange rates. It cannot delete, void or refund.
+- Nothing is saved on the first call: it returns a preview and a code signed for
+  those exact details. `save_through_assistant()` (migration 20261229200000) saves
+  and logs the entry in one transaction, and a repeated code never saves twice.
+- New Administration > Work with AI screen (address to connect, connected
+  accounts, entries made through AI) and the `/oauth/consent` page.
+- Setup: docs/AI_ASSISTANTS.md.
+
 ### Accounts as a list or a T account, with direct Dr / Cr entries
 - New Finance > Accounts (Dr / Cr) screen with every customer and, for Admins
   and Managers, the company's own accounts (Cash, Bank, expenses, capital...).

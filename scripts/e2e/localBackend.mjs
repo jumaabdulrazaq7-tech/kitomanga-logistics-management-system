@@ -18,6 +18,9 @@ export function fakeJwt(sub = ADMIN_ID) {
 
 export async function createBackend() {
   const db = await database()
+  // Requests run as the demo administrator unless a test signs in someone else.
+  let actor = ADMIN_ID
+  let grants = []
   const q = async (text, params = []) => (await db.query(text, params)).rows
 
   // ---- synthetic seed data (no real customers, prices or company details) ----
@@ -53,7 +56,7 @@ export async function createBackend() {
 
   async function asAdmin(fn) {
     await db.exec('reset role')
-    await q("select set_config('request.jwt.claim.sub', $1, false)", [ADMIN_ID])
+    await q("select set_config('request.jwt.claim.sub', $1, false)", [actor])
     await db.exec('set role authenticated')
     try { return await fn() } finally { await db.exec('reset role') }
   }
@@ -71,6 +74,7 @@ export async function createBackend() {
       const col = ident(key)
       if (op === 'eq') { values.push(val); where.push(`${col}::text = $${values.length}`) }
       else if (op === 'neq') { values.push(val); where.push(`${col}::text <> $${values.length}`) }
+      else if (op === 'gte' || op === 'lte') { values.push(val); where.push(`${col} ${op === 'gte' ? '>=' : '<='} $${values.length}`) }
       else if (op === 'ilike') { values.push(val.replace(/\*/g, '%')); where.push(`${col}::text ilike $${values.length}`) }
       else if (op === 'in') { values.push(val.replace(/^\(|\)$/g, '').split(',').map(v => v.replace(/^"|"$/g, ''))); where.push(`${col}::text = any($${values.length}::text[])`) }
       else if (op === 'is') { where.push(`${col} is ${val === 'null' ? 'null' : val === 'true' ? 'true' : 'false'}`) }
@@ -186,6 +190,20 @@ export async function createBackend() {
         if (!ok || body?.password !== 'Demo-Passw0rd!') return { status: 401, body: { error: 'Invalid email/username or password.' } }
         return { status: 200, body: { access_token: fakeJwt(), refresh_token: 'local-refresh', expires_in: 3600, token_type: 'bearer' } }
       }
+      // Supabase Auth's OAuth 2.1 server, as the consent page and the Work with AI screen use it.
+      const consent = /^\/auth\/v1\/oauth\/authorizations\/([\w-]+)(\/consent)?$/.exec(u.pathname)
+      if (consent) {
+        const callback = { 'demo-claude': 'https://claude.ai/api/mcp/auth_callback', 'demo-chatgpt': 'https://chatgpt.com/connector/oauth/demo_1', 'demo-other': 'https://claude.ai.evil.test/callback' }[consent[1]]
+        if (!callback) return { status: 404, body: { code: 404, error_code: 'oauth_authorization_not_found', msg: 'authorization not found' } }
+        const name = consent[1] === 'demo-chatgpt' ? 'ChatGPT' : 'Claude'
+        if (!consent[2]) return { status: 200, body: { authorization_id: consent[1], redirect_uri: callback, client: { id: `client-${name}`, name, uri: '', logo_uri: '' }, user: { id: ADMIN_ID, email: ADMIN_EMAIL }, scope: 'email' } }
+        if (body?.action === 'approve') grants = [...grants, { client: { id: `client-${name}`, name, uri: '', logo_uri: '' }, scopes: ['email'], granted_at: new Date().toISOString() }]
+        return { status: 200, body: { redirect_url: `${callback}?${body?.action === 'approve' ? 'code=demo-code' : 'error=access_denied'}` } }
+      }
+      if (u.pathname === '/auth/v1/user/oauth/grants') {
+        if (method === 'DELETE') { grants = grants.filter(grant => grant.client.id !== u.searchParams.get('client_id')); return { status: 204, body: null } }
+        return { status: 200, body: grants }
+      }
       if (u.pathname === '/auth/v1/user') return { status: 200, body: { id: ADMIN_ID, email: ADMIN_EMAIL, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() } }
       if (u.pathname === '/auth/v1/token') return { status: 200, body: { access_token: fakeJwt(), refresh_token: 'local-refresh', expires_in: 3600, token_type: 'bearer', user: { id: ADMIN_ID, email: ADMIN_EMAIL, aud: 'authenticated' } } }
       if (u.pathname === '/auth/v1/logout') return { status: 204, body: null }
@@ -278,5 +296,5 @@ export async function createBackend() {
   /** Runs `fn` as the signed-in admin, in turn with the page's own requests. */
   const seed = fn => { const run = queue.then(() => asAdmin(fn)); queue = run.catch(() => {}); return run }
 
-  return { db, q, seed, handle, handleBinary, sentEmails, files, close: () => db.close() }
+  return { db, q, seed, signInAs: id => { actor = id }, handle, handleBinary, sentEmails, files, close: () => db.close() }
 }

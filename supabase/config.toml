@@ -24,3 +24,8 @@ verify_jwt = false
 # Checks the staff session itself (auth.getUser on the bearer token).
 [functions.send-document-email]
 verify_jwt = false
+
+# ChatGPT and Claude connector: checks the OAuth access token itself (auth.getUser) and must
+# answer unauthenticated calls with 401 + WWW-Authenticate so the assistant can sign in.
+[functions.ai-assistant]
+verify_jwt = false
