@@ -1,11 +1,11 @@
--- Entries Claude saves on a staff member's instructions (claude-mcp Edge
--- Function). save_through_claude() runs the app's own business functions as
+-- Entries ChatGPT or Claude saves on a staff member's instructions (ai-assistant Edge
+-- Function). save_through_assistant() runs the app's own business functions as
 -- that staff member and logs the entry in the same transaction, so an entry is
 -- either saved and logged, or not saved at all. Repeating a request id returns
 -- the logged result instead of saving again.
 begin;
 
-create table if not exists public.claude_entries (
+create table if not exists public.assistant_entries (
   request_id uuid primary key,
   staff_id uuid not null references public.staff_profiles(id),
   staff_name text not null,
@@ -14,17 +14,17 @@ create table if not exists public.claude_entries (
   result jsonb not null,
   created_at timestamptz not null default now()
 );
-create index if not exists claude_entries_created_idx on public.claude_entries (created_at desc);
-create index if not exists claude_entries_staff_idx on public.claude_entries (staff_id, created_at desc);
+create index if not exists assistant_entries_created_idx on public.assistant_entries (created_at desc);
+create index if not exists assistant_entries_staff_idx on public.assistant_entries (staff_id, created_at desc);
 
-alter table public.claude_entries enable row level security;
-revoke all on public.claude_entries from public, anon, authenticated;
-grant select on public.claude_entries to authenticated;
-drop policy if exists "own claude entries, all for admins" on public.claude_entries;
-create policy "own claude entries, all for admins" on public.claude_entries for select to authenticated
+alter table public.assistant_entries enable row level security;
+revoke all on public.assistant_entries from public, anon, authenticated;
+grant select on public.assistant_entries to authenticated;
+drop policy if exists "own assistant entries, all for admins" on public.assistant_entries;
+create policy "own assistant entries, all for admins" on public.assistant_entries for select to authenticated
   using ((select public.is_active_staff()) and (staff_id = (select auth.uid()) or (select public.is_staff_admin())));
 
-create or replace function public.log_claude_entry(p_request_id uuid, p_tool text, p_summary text, p_result jsonb)
+create or replace function public.log_assistant_entry(p_request_id uuid, p_tool text, p_summary text, p_result jsonb)
 returns void
 language plpgsql
 security definer
@@ -35,15 +35,15 @@ declare
 begin
   select name into v_name from public.staff_profiles
   where id = (select auth.uid()) and active and not must_change_password and role in ('Admin', 'Manager');
-  if v_name is null then raise exception 'Working through Claude requires Manager or Admin access.'; end if;
-  insert into public.claude_entries (request_id, staff_id, staff_name, tool, summary, result)
+  if v_name is null then raise exception 'Working through an AI assistant requires Manager or Admin access.'; end if;
+  insert into public.assistant_entries (request_id, staff_id, staff_name, tool, summary, result)
   values (p_request_id, (select auth.uid()), v_name, p_tool, left(p_summary, 8000), p_result);
 end;
 $$;
 
 -- Security invoker: table policies apply here, and each business function
 -- makes its own role checks. No table or function names are taken as input.
-create or replace function public.save_through_claude(p_request_id uuid, p_tool text, p_summary text, p_args jsonb)
+create or replace function public.save_through_assistant(p_request_id uuid, p_tool text, p_summary text, p_args jsonb)
 returns jsonb
 language plpgsql
 security invoker
@@ -51,13 +51,13 @@ set search_path = ''
 as $$
 declare
   a jsonb := coalesce(p_args, '{}'::jsonb);
-  v_saved public.claude_entries%rowtype;
+  v_saved public.assistant_entries%rowtype;
   v jsonb;
   v_id text;
 begin
   if p_request_id is null or nullif(btrim(p_summary), '') is null then raise exception 'A request id and a summary are required.'; end if;
-  perform pg_advisory_xact_lock(hashtextextended('claude:' || p_request_id::text, 0));
-  select * into v_saved from public.claude_entries where request_id = p_request_id;
+  perform pg_advisory_xact_lock(hashtextextended('assistant:' || p_request_id::text, 0));
+  select * into v_saved from public.assistant_entries where request_id = p_request_id;
   if v_saved.request_id is not null then
     return jsonb_build_object('replayed', true, 'summary', v_saved.summary, 'result', v_saved.result);
   end if;
@@ -128,15 +128,15 @@ begin
     raise exception 'Unsupported entry.';
   end case;
 
-  perform public.log_claude_entry(p_request_id, p_tool, p_summary, v);
+  perform public.log_assistant_entry(p_request_id, p_tool, p_summary, v);
   return jsonb_build_object('replayed', false, 'summary', p_summary, 'result', v);
 end;
 $$;
 
-revoke all on function public.log_claude_entry(uuid, text, text, jsonb), public.save_through_claude(uuid, text, text, jsonb) from public, anon;
-grant execute on function public.log_claude_entry(uuid, text, text, jsonb), public.save_through_claude(uuid, text, text, jsonb) to authenticated;
+revoke all on function public.log_assistant_entry(uuid, text, text, jsonb), public.save_through_assistant(uuid, text, text, jsonb) from public, anon;
+grant execute on function public.log_assistant_entry(uuid, text, text, jsonb), public.save_through_assistant(uuid, text, text, jsonb) to authenticated;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20261229200000', 'claude_entries') on conflict (version) do nothing;
+values ('20261229200000', 'assistant_entries') on conflict (version) do nothing;
 
 commit;

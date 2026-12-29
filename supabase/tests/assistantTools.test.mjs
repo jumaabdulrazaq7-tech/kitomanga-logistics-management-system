@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { createBackend, ADMIN_ID } from '../../scripts/e2e/localBackend.mjs'
-import { handleMcpMessage, TOOLS } from '../functions/_shared/claude-tools.ts'
+import { handleMcpMessage, TOOLS } from '../functions/_shared/assistant-tools.ts'
 
-// 20261229200000_claude_entries and the claude-mcp tools, run against the real
+// 20261229200000_assistant_entries and the ai-assistant tools, run against the real
 // migrations through supabase-js. All data is synthetic.
 const backend = await createBackend()
 const url = 'https://kml-backend.test'
@@ -12,7 +12,7 @@ let failNext = null // 'before' = the request is lost; 'after' = saved, but the 
 const db = createClient(url, 'test-key', {
   auth: { persistSession: false, autoRefreshToken: false },
   global: { fetch: async (input, init = {}) => {
-    const saving = String(input).includes('/rpc/save_through_claude')
+    const saving = String(input).includes('/rpc/save_through_assistant')
     if (saving && failNext === 'before') { failNext = null; throw new TypeError('fetch failed') }
     const answer = await backend.handle(init.method ?? 'GET', String(input), Object.fromEntries(new Headers(init.headers)), init.body)
     if (saving && failNext === 'after') { failNext = null; throw new TypeError('fetch failed') }
@@ -202,10 +202,10 @@ try {
   pass('the exchange rate can be set, with a warning when it looks wrong')
 
   // ---- log and access ----
-  const log = await read('list_entries', { kind: 'made_by_claude' })
-  assert.equal(log.found, await count('claude_entries'))
+  const log = await read('list_entries', { kind: 'made_by_assistant' })
+  assert.equal(log.found, await count('assistant_entries'))
   assert.ok(log.entries.every(row => row.staff_name === 'Demo Administrator'))
-  pass('every entry made through Claude is logged with the staff member')
+  pass('every entry made through an assistant is logged with the staff member')
 
   const [manager, staff] = [randomUUID(), randomUUID()]
   await backend.q(`insert into auth.users(id,email) values($1,'m@example.test'),($2,'s@example.test')`, [manager, staff])
@@ -213,14 +213,14 @@ try {
   await backend.q(`update public.staff_profiles set name='Salim Staff', role='Operations Staff', active=true, must_change_password=false where id=$1`, [staff])
   backend.signInAs(staff)
   await refused('find_customers', {}, /only for Admins and Managers/, { ...context, userId: staff })
-  const direct = await db.rpc('save_through_claude', { p_request_id: randomUUID(), p_tool: 'add_customer', p_summary: 'x', p_args: { name: 'Sneaky', company: '', phone: '', email: '', address: '', city: '' } })
+  const direct = await db.rpc('save_through_assistant', { p_request_id: randomUUID(), p_tool: 'add_customer', p_summary: 'x', p_args: { name: 'Sneaky', company: '', phone: '', email: '', address: '', city: '' } })
   assert.match(direct.error.message, /Manager or Admin/)
   assert.equal((await one(`select count(*)::int as n from public.customers where name = 'Sneaky'`)).n, 0)
-  assert.equal((await db.from('claude_entries').select('request_id')).data.length, 0)
+  assert.equal((await db.from('assistant_entries').select('request_id')).data.length, 0)
   backend.signInAs(manager)
   const asManager = { ...context, userId: manager }
   assert.equal((await call('find_customers', {}, asManager)).isError, false)
-  assert.equal((await db.from('claude_entries').select('request_id')).data.length, 0)
+  assert.equal((await db.from('assistant_entries').select('request_id')).data.length, 0)
   await refused('record_payment', { ...pay, confirmation_code: shown.code }, /not for these details/, asManager)
   await backend.q("select set_config('request.jwt.claim.sub', '', false)")
   await backend.q(`update public.staff_profiles set permissions_mode='CUSTOM', permissions='{customers.view}' where id=$1`, [manager])
@@ -231,7 +231,7 @@ try {
   pass("other staff, someone else's code, limited managers and disabled accounts are refused")
 
   await backend.db.exec('reset role; set role anon')
-  await assert.rejects(() => backend.q(`select public.save_through_claude(gen_random_uuid(), 'x', 'x', '{}')`), /permission denied/)
+  await assert.rejects(() => backend.q(`select public.save_through_assistant(gen_random_uuid(), 'x', 'x', '{}')`), /permission denied/)
   pass('nobody can use it without signing in')
   console.log(`\n${checks} checks passed`)
 } finally { await backend.close() }

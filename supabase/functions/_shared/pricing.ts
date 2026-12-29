@@ -1,5 +1,5 @@
 // Shipment and invoice arithmetic, shared by the app (src/lib/pricing.ts) and
-// the claude-mcp Edge Function, so both always reach the same amounts.
+// the ai-assistant Edge Function, so both always reach the same amounts.
 export type Currency = 'USD' | 'TZS' | 'AED'
 
 type DecimalInput = string | number

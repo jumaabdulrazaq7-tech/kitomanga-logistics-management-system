@@ -1,10 +1,10 @@
-// Remote MCP server: lets a staff member work in the app by telling Claude
-// what to do. Claude signs in through Supabase Auth's OAuth 2.1 server and
+// Remote MCP server: lets a staff member work in the app by telling ChatGPT or Claude
+// what to do. The assistant signs in through Supabase Auth's OAuth 2.1 server and
 // every call here runs with that person's own access token, so the database
 // applies the same role checks as in the app. The service key is used only to
 // sign confirmation codes, never to read or write data.
 import { bearerToken, envKey, publicClient, userClient } from '../_shared/supabase.ts'
-import { handleMcpMessage, type ClaudeDb } from '../_shared/claude-tools.ts'
+import { handleMcpMessage, type AssistantDb } from '../_shared/assistant-tools.ts'
 
 const MAX_BODY = 100_000
 
@@ -16,7 +16,7 @@ function reply(body: unknown, status = 200, headers: Record<string, string> = {}
 
 export async function handleRequest(request: Request): Promise<Response> {
   const base = Deno.env.get('SUPABASE_URL')!.replace(/\/+$/, '')
-  const resource = `${base}/functions/v1/claude-mcp`
+  const resource = `${base}/functions/v1/ai-assistant`
   const metadataUrl = `${resource}/.well-known/oauth-protected-resource`
 
   if (new URL(request.url).pathname.endsWith('/.well-known/oauth-protected-resource')) {
@@ -48,7 +48,7 @@ export async function handleRequest(request: Request): Promise<Response> {
   }
 
   const answer = await handleMcpMessage(message, {
-    db: userClient(token) as unknown as ClaudeDb,
+    db: userClient(token) as unknown as AssistantDb,
     userId: data.user.id,
     secret: envKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY'),
   })

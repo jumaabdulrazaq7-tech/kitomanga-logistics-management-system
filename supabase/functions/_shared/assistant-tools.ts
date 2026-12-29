@@ -1,11 +1,11 @@
-// The tools Claude can use in the app, and the small MCP (JSON-RPC) layer that
+// The tools ChatGPT or Claude can use in the app, and the small MCP (JSON-RPC) layer that
 // serves them. Nothing here depends on Deno, so the tests run it in Node.
 //
 // Rules every write follows:
 //  1. The first call saves nothing. It returns a preview and a confirmation
 //     code signed for exactly those details and that staff member.
 //  2. Calling again with the same details and the code saves it with
-//     save_through_claude(), which runs the same database functions the app
+//     save_through_assistant(), which runs the same database functions the app
 //     uses, as the signed-in staff member, and logs the entry with it.
 //  3. The code carries the request id, so repeating it never saves twice.
 import {
@@ -18,12 +18,12 @@ type Row = Record<string, any>
 type Args = Record<string, any>
 interface Result { data: any; error: { message: string; code?: string } | null }
 /** The parts of supabase-js used here. */
-export interface ClaudeDb {
+export interface AssistantDb {
   from(table: string): any
   rpc(name: string, args?: Args): PromiseLike<Result>
 }
-export interface ClaudeContext { db: ClaudeDb; userId: string; secret: string; now?: () => number }
-interface Session extends ClaudeContext { profile: Row; settings: Row; today: string }
+export interface AssistantContext { db: AssistantDb; userId: string; secret: string; now?: () => number }
+interface Session extends AssistantContext { profile: Row; settings: Row; today: string }
 
 /** A problem to tell the person about, in plain words. */
 class UserError extends Error {}
@@ -204,7 +204,7 @@ async function hex(data: string): Promise<string> {
 
 async function sign(secret: string, data: string): Promise<string> {
   const encoder = new TextEncoder()
-  const key = await crypto.subtle.importKey('raw', encoder.encode(`claude-mcp:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const key = await crypto.subtle.importKey('raw', encoder.encode(`ai-assistant:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
   return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(data)))].map(byte => byte.toString(16).padStart(2, '0')).join('').slice(0, 32)
 }
 
@@ -221,7 +221,7 @@ interface Plan {
   /** Everything that will be saved, one fact per line. */
   lines: string[]
   warnings?: string[]
-  /** What save_through_claude() needs for this tool. */
+  /** What save_through_assistant() needs for this tool. */
   args: Args
   /** One sentence for the person once it is saved. */
   done: (result: Row) => string
@@ -251,7 +251,7 @@ async function previewOrSave(session: Session, tool: string, args: Args, plan: (
     throw new UserError('Nothing was saved: this confirmation code is not for these details. Call again without confirmation_code to get a new preview, and show it to the person.')
   }
   const earlier = async () => {
-    const saved = must<Row | null>(await session.db.from('claude_entries').select('summary,result').eq('request_id', requestId).maybeSingle())
+    const saved = must<Row | null>(await session.db.from('assistant_entries').select('summary,result').eq('request_id', requestId).maybeSingle())
     return saved ? alreadySaved(saved) : null
   }
   const before = await earlier()
@@ -270,7 +270,7 @@ async function previewOrSave(session: Session, tool: string, args: Args, plan: (
     if (finished) return finished
     throw error
   }
-  const saved = must<Row>(await session.db.rpc('save_through_claude', { p_request_id: requestId, p_tool: tool, p_summary: current.lines.join('\n'), p_args: current.args }))
+  const saved = must<Row>(await session.db.rpc('save_through_assistant', { p_request_id: requestId, p_tool: tool, p_summary: current.lines.join('\n'), p_args: current.args }))
   return saved.replayed ? alreadySaved(saved) : `SAVED.\n${current.done(saved.result)}`
 }
 
@@ -393,8 +393,8 @@ const READ_TOOLS: Tool[] = [
   },
   {
     name: 'list_entries', title: 'List entries', permission: 'payments.view',
-    description: 'Payments received, expenses, account (journal) entries, or entries made through Claude between two dates, with totals. Use it to check whether something was already recorded.',
-    properties: { kind: choice(['payments', 'expenses', 'account_entries', 'made_by_claude'], 'What to list.'), from: string('YYYY-MM-DD. Leave out for today.'), to: DATE },
+    description: 'Payments received, expenses, account (journal) entries, or entries made through an AI assistant between two dates, with totals. Use it to check whether something was already recorded.',
+    properties: { kind: choice(['payments', 'expenses', 'account_entries', 'made_by_assistant'], 'What to list.'), from: string('YYYY-MM-DD. Leave out for today.'), to: DATE },
     required: ['kind'],
     run: async (session, args) => {
       const from = entryDate(session, args.from, 'From'); const to = entryDate(session, args.to, 'To')
@@ -402,16 +402,16 @@ const READ_TOOLS: Tool[] = [
         payments: ['payment_records', 'date', 'id,receipt_number,date,amount,currency,method,status,note,shipment_tracking_snapshot,shipment_id,created_by'],
         expenses: ['expenses', 'date', 'id,expense_number,date,category,description,payee,amount,currency,payment_method,status,created_by'],
         account_entries: ['journal_entries', 'entry_date', 'id,entry_number,entry_date,description,reference_type,currency,original_amount,status'],
-        made_by_claude: ['claude_entries', 'created_at', 'request_id,created_at,staff_name,tool,summary,result'],
+        made_by_assistant: ['assistant_entries', 'created_at', 'request_id,created_at,staff_name,tool,summary,result'],
       } as Record<string, string[]>)[args.kind]
       if (!spec) throw new UserError('Unknown kind of entry.')
-      const end = args.kind === 'made_by_claude' ? `${to}T23:59:59.999` : to
+      const end = args.kind === 'made_by_assistant' ? `${to}T23:59:59.999` : to
       const rows = await readAll(() => session.db.from(spec[0]).select(spec[2]).gte(spec[1], from).lte(spec[1], end).order(spec[1], { ascending: false }).order(spec[2].split(',')[0]))
       if (args.kind === 'payments' && rows.length) {
         const cargo = new Map((await shipments(session)).map(row => [row.id, row]))
         for (const row of rows) { const item = cargo.get(row.shipment_id); row.shipment = item?.tracking_number ?? row.shipment_tracking_snapshot; row.customer = item?.customer_name_snapshot; delete row.shipment_id; delete row.shipment_tracking_snapshot }
       }
-      const counted = args.kind === 'made_by_claude' ? [] : rows.filter(row => row.status === 'POSTED')
+      const counted = args.kind === 'made_by_assistant' ? [] : rows.filter(row => row.status === 'POSTED')
       return { from, to, found: rows.length, posted_totals: totalsByCurrency(counted, row => Number(row.amount ?? row.original_amount), row => row.currency), entries: rows.slice(0, 100) }
     },
   },
@@ -783,7 +783,7 @@ const toolList = TOOLS.map(tool => ({
   annotations: { title: tool.title, readOnlyHint: !tool.write, destructiveHint: Boolean(tool.write), idempotentHint: true, openWorldHint: false },
 }))
 
-async function openSession(context: ClaudeContext): Promise<Session> {
+async function openSession(context: AssistantContext): Promise<Session> {
   const [profile, settings, today] = await Promise.all([
     context.db.from('staff_profiles').select('id,name,email,role,active,must_change_password,permissions_mode,permissions').eq('id', context.userId).maybeSingle(),
     context.db.from('company_settings').select('default_origin,default_destination_country,exchange_rate_policy,payment_methods,supported_destination_cities').eq('id', 'default').maybeSingle(),
@@ -791,11 +791,11 @@ async function openSession(context: ClaudeContext): Promise<Session> {
   ])
   const row = must<Row | null>(profile)
   if (!row?.active || row.must_change_password) throw new UserError('This staff account is not active, or its first password has not been changed yet.')
-  if (row.role !== 'Admin' && row.role !== 'Manager') throw new UserError('Working through Claude is only for Admins and Managers.')
+  if (row.role !== 'Admin' && row.role !== 'Manager') throw new UserError('Working through an AI assistant is only for Admins and Managers.')
   return { ...context, profile: row, settings: must<Row | null>(settings) ?? {}, today: text(must(today)) }
 }
 
-async function callTool(name: unknown, args: unknown, context: ClaudeContext) {
+async function callTool(name: unknown, args: unknown, context: AssistantContext) {
   const tool = TOOLS.find(item => item.name === name)
   if (!tool) return null
   const answer = (value: string, isError = false) => ({ content: [{ type: 'text', text: value }], isError })
@@ -813,13 +813,13 @@ async function callTool(name: unknown, args: unknown, context: ClaudeContext) {
     return answer(typeof result === 'string' ? result : JSON.stringify(result))
   } catch (error) {
     if (error instanceof UserError) return answer(error.message, true)
-    console.error('[claude-mcp] tool failed:', name, error instanceof Error ? error.message : error)
+    console.error('[ai-assistant] tool failed:', name, error instanceof Error ? error.message : error)
     return answer('Something went wrong and the result is not known. Check in the app or with list_entries before trying again.', true)
   }
 }
 
 /** Answers one JSON-RPC message, or null for a notification. */
-export async function handleMcpMessage(message: any, context: ClaudeContext): Promise<unknown> {
+export async function handleMcpMessage(message: any, context: AssistantContext): Promise<unknown> {
   const fail = (code: number, reason: string) => ({ jsonrpc: '2.0', id: message?.id ?? null, error: { code, message: reason } })
   if (!message || typeof message !== 'object' || Array.isArray(message) || message.jsonrpc !== '2.0') return fail(-32600, 'Invalid request')
   if (typeof message.method !== 'string') return null // a response from the client; nothing to answer

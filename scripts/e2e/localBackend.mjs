@@ -190,13 +190,14 @@ export async function createBackend() {
         if (!ok || body?.password !== 'Demo-Passw0rd!') return { status: 401, body: { error: 'Invalid email/username or password.' } }
         return { status: 200, body: { access_token: fakeJwt(), refresh_token: 'local-refresh', expires_in: 3600, token_type: 'bearer' } }
       }
-      // Supabase Auth's OAuth 2.1 server, as the consent page and the Claude screen use it.
+      // Supabase Auth's OAuth 2.1 server, as the consent page and the Work with AI screen use it.
       const consent = /^\/auth\/v1\/oauth\/authorizations\/([\w-]+)(\/consent)?$/.exec(u.pathname)
       if (consent) {
-        const callback = { 'demo-claude': 'https://claude.ai/api/mcp/auth_callback', 'demo-other': 'https://claude.ai.evil.test/callback' }[consent[1]]
+        const callback = { 'demo-claude': 'https://claude.ai/api/mcp/auth_callback', 'demo-chatgpt': 'https://chatgpt.com/connector/oauth/demo_1', 'demo-other': 'https://claude.ai.evil.test/callback' }[consent[1]]
         if (!callback) return { status: 404, body: { code: 404, error_code: 'oauth_authorization_not_found', msg: 'authorization not found' } }
-        if (!consent[2]) return { status: 200, body: { authorization_id: consent[1], redirect_uri: callback, client: { id: 'client-1', name: 'Claude', uri: '', logo_uri: '' }, user: { id: ADMIN_ID, email: ADMIN_EMAIL }, scope: 'email' } }
-        if (body?.action === 'approve') grants = [{ client: { id: 'client-1', name: 'Claude', uri: '', logo_uri: '' }, scopes: ['email'], granted_at: new Date().toISOString() }]
+        const name = consent[1] === 'demo-chatgpt' ? 'ChatGPT' : 'Claude'
+        if (!consent[2]) return { status: 200, body: { authorization_id: consent[1], redirect_uri: callback, client: { id: `client-${name}`, name, uri: '', logo_uri: '' }, user: { id: ADMIN_ID, email: ADMIN_EMAIL }, scope: 'email' } }
+        if (body?.action === 'approve') grants = [...grants, { client: { id: `client-${name}`, name, uri: '', logo_uri: '' }, scopes: ['email'], granted_at: new Date().toISOString() }]
         return { status: 200, body: { redirect_url: `${callback}?${body?.action === 'approve' ? 'code=demo-code' : 'error=access_denied'}` } }
       }
       if (u.pathname === '/auth/v1/user/oauth/grants') {

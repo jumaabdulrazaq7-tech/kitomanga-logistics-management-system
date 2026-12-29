@@ -36,8 +36,8 @@ const Accounts = lazy(() => import('./screens/Accounts'))
 const Expenses = lazy(() => import('./screens/Expenses'))
 const Settings = lazy(() => import('./screens/Settings'))
 const AgentConnections = lazy(() => import('./screens/AgentConnections'))
-const ClaudeAccess = lazy(() => import('./screens/ClaudeAccess'))
-const ClaudeConsent = lazy(() => import('./screens/ClaudeConsent'))
+const AssistantAccess = lazy(() => import('./screens/AssistantAccess'))
+const AssistantConsent = lazy(() => import('./screens/AssistantConsent'))
 const StaffRoles = lazy(() => import('./screens/StaffRoles'))
 const FinancialReports = lazy(() => import('./screens/FinancialReports'))
 const OperationsReports = lazy(() => import('./screens/OperationsReports'))
@@ -68,7 +68,7 @@ export type Screen =
   | 'staff'
   | 'settings'
   | 'agents'
-  | 'claude'
+  | 'assistant'
   | 'activity'
   | 'reviews'
 
@@ -99,7 +99,7 @@ const NAV_GROUPS: NavGroup[] = [
     { id: 'agents', label: 'Agents & Approvals', icon: ShieldIcon, screen: 'agents', permission: 'payments.view' },
   ] },
   { id: 'administration', label: 'Administration', icon: CogIcon, items: [
-    { id: 'claude', label: 'Work with Claude', icon: ShieldIcon, screen: 'claude', permission: 'dashboard.view', managersOnly: true },
+    { id: 'assistant', label: 'Work with AI', icon: ShieldIcon, screen: 'assistant', permission: 'dashboard.view', managersOnly: true },
     { id: 'staff', label: 'Staff Management', icon: ShieldIcon, screen: 'staff', permission: 'staff.view' },
     { id: 'settings', label: 'Company Settings', icon: CogIcon, screen: 'settings', permission: 'settings.view' },
     { id: 'activity', label: 'Activity Log', icon: ListIcon, screen: 'activity', permission: 'reports.view', managersOnly: true },
@@ -133,7 +133,7 @@ const SCREEN_PERMISSIONS: Partial<Record<Screen, PermissionCode>> = {
   staff: 'staff.view',
   settings: 'settings.view',
   agents: 'payments.view',
-  claude: 'dashboard.view',
+  assistant: 'dashboard.view',
   activity: 'reports.view',
   reviews: 'dashboard.view',
 }
@@ -157,7 +157,7 @@ const SCREEN_TITLES: Partial<Record<Screen, { title: string; eyebrow: string }>>
   staff: { title: 'Staff Management', eyebrow: 'Team access' },
   settings: { title: 'Company Settings', eyebrow: 'Configuration' },
   agents: { title: 'Agents & Approvals', eyebrow: 'n8n connections' },
-  claude: { title: 'Work with Claude', eyebrow: 'Entries by instruction' },
+  assistant: { title: 'Work with AI', eyebrow: 'Entries by instruction' },
   activity: { title: 'Activity Log', eyebrow: 'Who did what' },
   reviews: { title: 'Customer Reviews', eyebrow: 'Website feedback' },
 }
@@ -289,8 +289,8 @@ export default function App() {
 
   if (currentUser?.mustChangePassword) return <RequiredPasswordChange />
 
-  // Claude sends people here to allow the connection (Supabase Auth OAuth server).
-  if (window.location.pathname === '/oauth/consent') return <><Suspense fallback={<PageLoader />}><ClaudeConsent /></Suspense><Toaster position="top-right" /></>
+  // ChatGPT and Claude send people here to allow the connection (Supabase Auth OAuth server).
+  if (window.location.pathname === '/oauth/consent') return <><Suspense fallback={<PageLoader />}><AssistantConsent /></Suspense><Toaster position="top-right" /></>
 
   if (!dataLoaded) {
     return <AppLoading label="Loading cargo operations" />
@@ -445,7 +445,7 @@ export default function App() {
           {screen === 'expenses' && <Expenses onNavigate={navigate} />}
           {screen === 'settings' && <Settings onNavigate={navigate} />}
           {screen === 'agents' && <AgentConnections />}
-          {screen === 'claude' && <ClaudeAccess />}
+          {screen === 'assistant' && <AssistantAccess />}
           {screen === 'staff' && <StaffRoles onNavigate={navigate} />}
           {screen === 'reports' && <FinancialReports />}
           {screen === 'operations-reports' && <OperationsReports />}
