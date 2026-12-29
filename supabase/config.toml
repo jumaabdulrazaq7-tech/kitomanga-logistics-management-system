@@ -24,3 +24,8 @@ verify_jwt = false
 # Checks the staff session itself (auth.getUser on the bearer token).
 [functions.send-document-email]
 verify_jwt = false
+
+# Claude connector: checks the OAuth access token itself (auth.getUser) and must
+# answer unauthenticated calls with 401 + WWW-Authenticate so Claude can sign in.
+[functions.claude-mcp]
+verify_jwt = false

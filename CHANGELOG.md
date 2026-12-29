@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Work in the app by telling Claude what to do
+- New Edge Function `claude-mcp`: a remote MCP server that an Admin or Manager
+  adds in Claude as a custom connector and signs in to with their own account.
+  Claude can look up customers, shipments, balances and entries, and save
+  customers, shipments, invoice charges, payments, expenses, Dr / Cr entries,
+  status changes and exchange rates. It cannot delete, void or refund.
+- Nothing is saved on the first call: it returns a preview and a code signed for
+  those exact details. `save_through_claude()` (migration 20261229200000) saves
+  and logs the entry in one transaction, and a repeated code never saves twice.
+- New Administration > Work with Claude screen (address to connect, connected
+  accounts, entries made through Claude) and the `/oauth/consent` page.
+- Setup: docs/CLAUDE_CONNECTOR.md.
+
 ### Accounts as a list or a T account, with direct Dr / Cr entries
 - New Finance > Accounts (Dr / Cr) screen with every customer and, for Admins
   and Managers, the company's own accounts (Cash, Bank, expenses, capital...).

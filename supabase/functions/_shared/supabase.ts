@@ -46,7 +46,7 @@ export function sessionIdFromToken(token: string): string | null {
   }
 }
 
-function envKey(collectionName: string, legacyName: string): string {
+export function envKey(collectionName: string, legacyName: string): string {
   const collection = Deno.env.get(collectionName);
   if (collection) {
     try {
@@ -77,6 +77,18 @@ export function publicClient() {
     Deno.env.get("SUPABASE_URL")!,
     envKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY"),
     { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } },
+  );
+}
+
+/** Acts as the signed-in staff member: Row Level Security and role checks apply. */
+export function userClient(accessToken: string) {
+  return createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    envKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY"),
+    {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { headers: { Authorization: `Bearer ${accessToken}` } },
+    },
   );
 }
 
