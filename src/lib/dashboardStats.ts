@@ -1,3 +1,4 @@
+import { moneyReceived } from './customerAccount.ts'
 import type { CargoExtraCharge, Currency, Customer, PaymentRecord, Shipment, ShipmentStatus } from '../types'
 import { shipmentFinancialSummary } from './accounting.ts'
 import { STATUS_ORDER } from '../types/index.ts'
@@ -122,8 +123,10 @@ export function dashboardStats(
   const month = today.slice(0, 7)
   for (const payment of input.payments) {
     if (payment.status && payment.status !== 'POSTED') continue
-    if (payment.date === today) add(collectedToday, payment.currency, payment.amount)
-    if (payment.date.slice(0, 7) === month) add(collectedThisMonth, payment.currency, payment.amount)
+    const money = moneyReceived(payment)
+    if (!money) continue
+    if (payment.date === today) add(collectedToday, money.currency, money.amount)
+    if (payment.date.slice(0, 7) === month) add(collectedThisMonth, money.currency, money.amount)
   }
 
   return {

@@ -87,7 +87,7 @@ export function customerAccountSummary(
 
   const shipmentIds = new Set(own.map(shipment => shipment.id))
   const lastPaymentAt = payments
-    .filter(payment => isCustomerPayment(payment, shipmentIds) && isCountedPayment(payment))
+    .filter(payment => isCustomerPayment(payment, shipmentIds, customerId) && isCountedPayment(payment))
     .map(payment => payment.date)
     .sort()
     .at(-1)
@@ -111,9 +111,25 @@ export function customerAccountSummary(
 }
 
 /** A payment belongs to the customer through its shipment, even after that shipment was deleted. */
-export function isCustomerPayment(payment: PaymentRecord, shipmentIds: Set<string>): boolean {
+export function isCustomerPayment(payment: PaymentRecord, shipmentIds: Set<string>, customerId?: string): boolean {
+  if (customerId && payment.customerId === customerId) return true
   const id = payment.shipmentId ?? payment.shipmentIdSnapshot
   return Boolean(id && shipmentIds.has(id))
+}
+
+/** The money that came in with a payment, or null when it was taken from an advance already received. */
+export function moneyReceived(payment: PaymentRecord): { amount: number; currency: Currency } | null {
+  if (payment.kind === 'FROM_ADVANCE') return null
+  return { amount: payment.receivedAmount ?? payment.amount, currency: payment.receivedCurrency ?? payment.currency }
+}
+
+/** A customer's advances with money left, oldest first. */
+export function openAdvances(customerId: string, payments: PaymentRecord[]): Array<{ advance: PaymentRecord; left: number }> {
+  const live = payments.filter(payment => !payment.status || payment.status === 'POSTED')
+  return live.filter(payment => payment.kind === 'ADVANCE' && payment.customerId === customerId)
+    .map(advance => ({ advance, left: round(advance.amount - live.filter(payment => payment.advancePaymentId === advance.id).reduce((sum, payment) => sum + (payment.receivedAmount ?? 0), 0)) }))
+    .filter(row => row.left > 0.005)
+    .sort((a, b) => a.advance.date.localeCompare(b.advance.date))
 }
 
 /** Voided and refunded payments are listed but not counted as money received. */

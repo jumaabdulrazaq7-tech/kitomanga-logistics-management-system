@@ -269,6 +269,7 @@ export async function createBackend() {
         const messages = { NOT_FOUND: 'This document link is not valid.', EXPIRED: 'This document link has expired. Ask us for a new one.', REVOKED: 'This document link has been withdrawn. Ask us for a new one.' }
         return { status: share.reason === 'NOT_FOUND' ? 404 : 410, json: { error: messages[share.reason], reason: share.reason } }
       }
+      if (share.payload) return { status: 200, json: { payload: share.payload, fileName: share.file_name, number: share.document_number, type: share.document_type, expiresAt: share.expires_at, companyName: share.company_name } }
       const file = files.get(`shared-documents/${share.storage_path}`)
       if (!file) return { status: 502, json: { error: 'The document could not be loaded.' } }
       return {

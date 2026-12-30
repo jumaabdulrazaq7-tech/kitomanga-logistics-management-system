@@ -34,11 +34,15 @@ const TOOL_LABELS: Record<string, string> = {
   add_customer: 'Customer added', update_customer: 'Customer edited', create_shipment: 'Shipment created', add_invoice_charges: 'Charges added to invoice',
   record_payment: 'Payment recorded', record_expense: 'Expense recorded', post_account_entry: 'Account entry posted',
   update_shipment_status: 'Status changed', set_exchange_rate: 'Exchange rate set',
+  receive_payment: 'Payment recorded', correct_shipment: 'Shipment corrected', correct_invoice_charge: 'Invoice charge corrected', refund_payment: 'Payment refunded',
+  cancel_entry: 'Entry cancelled', create_combined_invoice: 'Invoices combined', cancel_combined_invoice: 'Combined invoice cancelled', save_entries: 'Several entries saved',
 }
 const EXAMPLES = [
   'Juma amelipa TZS 500,000 kwa M-Pesa leo. Rekodi malipo yake.',
   'Andika matumizi: mafuta ya gari TZS 80,000, cash.',
   'Nani bado anadaiwa, na ni kiasi gani?',
+  'Mzigo wa Juma ni kilo 14.5, sio 12.5. Rekebisha invoice yake.',
+  'Nitumie invoice ya Asha niitume WhatsApp.',
 ]
 
 export default function AssistantAccess() {
@@ -99,7 +103,7 @@ export default function AssistantAccess() {
         <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">{ASSISTANTS[assistant].note}</p>
         <h3 className="mt-5 text-sm font-semibold text-slate-900">Then write to it, for example:</h3>
         <ul translate="no" className="mt-2 space-y-1.5 text-sm text-slate-600">{EXAMPLES.map(example => <li key={example} className="rounded-lg bg-slate-50 px-3 py-2">“{example}”</li>)}</ul>
-        <p className="mt-3 text-xs text-slate-500">It is told to show you each entry before saving it. Deleting, voiding and refunding stay in the app only.</p>
+        <p className="mt-3 text-xs text-slate-500">It is told to show you the entries before saving them; one yes can cover many. Deleting and voiding shipments stay in the app only.</p>
       </section>
 
       <section className="premium-card p-5">

@@ -30,7 +30,7 @@ export function amountSection(rows: readonly AmountRow[], currency: ReportingCur
 }
 
 export function incomeStatementGroups(statement: ReturnType<typeof incomeStatement>) {
-  // 4090 "Other Income" is its own seeded account (see 20260815013917_double_entry_accounting.sql),
+  // 4095 is the gain or loss on payments in another currency. 4090 "Other Income" is its own seeded account (see 20260815013917_double_entry_accounting.sql),
   // distinct from cargo/service revenue by code — splitting on it is reading
   // an existing category, not inventing one. No COGS/Gross Profit or
   // "Other Expenses" section is rendered: no cost-of-sales account subtype
@@ -38,8 +38,8 @@ export function incomeStatementGroups(statement: ReturnType<typeof incomeStateme
   // explicit not to invent categories that aren't in the database.
   const row = (item: { account: { name: string }; amount: number }): AmountRow => [item.account.name, item.amount]
   const sum = (items: Array<{ amount: number }>) => items.reduce((total, item) => total + item.amount, 0)
-  const otherIncome = statement.revenue.filter(item => item.account.code === '4090')
-  const operating = statement.revenue.filter(item => item.account.code !== '4090')
+  const otherIncome = statement.revenue.filter(item => item.account.code === '4090' || item.account.code === '4095')
+  const operating = statement.revenue.filter(item => item.account.code !== '4090' && item.account.code !== '4095')
   const revenue: AmountGroup = { title: 'Revenue', rows: [...operating.map(row), ['Total Revenue', sum(operating)]] }
   const expenses: AmountGroup = { title: 'Operating Expenses', rows: [...statement.expenses.map(row), ['Total Operating Expenses', statement.totalExpenses]] }
   const other: AmountGroup | undefined = otherIncome.length
@@ -134,7 +134,7 @@ export function expenseSection(rows: Expense[], money: ReportMoney): ReportSecti
 export function paymentSection(rows: PaymentRecord[], shipmentById: Map<string, Shipment>, money: ReportMoney): ReportSection {
   return {
     headers: ['Receipt', 'Date', 'Shipment', 'Method', 'Original (Transaction Currency)', `Reporting Amount (${money.currency})`, 'Status'],
-    rows: rows.map(row => [row.receiptNumber, row.date, (row.shipmentId && shipmentById.get(row.shipmentId)?.trackingNumber) || row.shipmentTrackingSnapshot || '—', row.method, `${row.currency} ${row.amount.toLocaleString()}`, reportingCell(row.reportingAmount ?? 0, row.date, money), row.status || 'LEGACY']),
+    rows: rows.map(row => [row.receiptNumber, row.date, (row.shipmentId && shipmentById.get(row.shipmentId)?.trackingNumber) || row.shipmentTrackingSnapshot || '—', row.method, `${row.receivedCurrency ?? row.currency} ${(row.receivedAmount ?? row.amount).toLocaleString()}`, reportingCell(row.reportingAmount ?? 0, row.date, money), row.status || 'LEGACY']),
     numeric: [4, 5],
   }
 }

@@ -892,6 +892,8 @@ export async function printPaymentReceipt(
     ['Invoice', shipment.invoiceNumber || shipment.trackingNumber],
     ['For', 'Freight and charges'],
     ['Method', [payment.method, payment.note].filter(Boolean).join(' / ')],
+    ...(payment.kind === 'FROM_ADVANCE' ? [['Paid from', 'Advance received earlier'] as [string, string]] : []),
+    ...(payment.receivedCurrency && payment.receivedCurrency !== payment.currency ? [[payment.kind === 'FROM_ADVANCE' ? 'Advance used' : 'Received', `${formatAmount(payment.receivedAmount ?? 0, payment.receivedCurrency)}${payment.receivedRate ? ` at ${payment.receivedRate.toLocaleString('en-US')}` : ''}`] as [string, string]] : []),
     ['AMOUNT', formatAmount(payment.amount, payment.currency), 'total'],
     ...(payment.currency !== invoiceCurrency && payment.exchangeRate ? [['Exchange rate', `1 USD = ${payment.exchangeRate} ${payment.currency}`] as [string, string]] : []),
     ['Invoice total', formatAmount(financial.totalDue, invoiceCurrency)],
@@ -907,6 +909,28 @@ export async function printPaymentReceipt(
   footerNotes(doc, y, [settings.receiptFooter, settings.termsAndConditions, `Track: ${trackingVerifyUrl(shipment.trackingNumber)}`])
   pageFooters(doc, settings)
 
+  if (mode === 'view') return blobUrl(doc)
+  doc.save(`receipt-${payment.receiptNumber}.pdf`)
+  return ''
+}
+
+/** Receipt for money a customer paid before any invoice needed it. */
+export async function printAdvanceReceipt(payment: PaymentRecord, customer: Customer, settings: CompanySettings, mode: 'download' | 'view' = 'download'): Promise<string> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const pageW = doc.internal.pageSize.getWidth()
+  const logo = await loadLogoBase64(companyLogoUrl(settings.logoPath))
+  const voided = payment.status === 'VOIDED' || payment.status === 'REFUNDED'
+  let y = documentHeader(doc, settings, logo, 'ADVANCE RECEIPT', payment.receiptNumber, [shortDate(payment.date)])
+  y = keyValueTable(doc, y, pageW - MARGIN * 2, [
+    ['Received from', [customer.company || customer.name, customer.customerCode ? `(${customer.customerCode})` : ''].filter(Boolean).join(' ')],
+    ['For', 'Advance payment, to be used on later invoices'],
+    ['Method', [payment.method, payment.note].filter(Boolean).join(' / ')],
+    ['AMOUNT', formatAmount(payment.amount, payment.currency), 'total'],
+  ])
+  stamp(doc, voided ? (payment.status === 'REFUNDED' ? 'REFUNDED' : 'VOID') : 'RECEIVED', voided ? BAD : GOOD, pageW - MARGIN, y + 6)
+  y = signatureLines(doc, y + 8, [`Received by: ${payment.createdBy || ''}`, 'Customer signature'])
+  footerNotes(doc, y, [settings.receiptFooter, settings.termsAndConditions])
+  pageFooters(doc, settings)
   if (mode === 'view') return blobUrl(doc)
   doc.save(`receipt-${payment.receiptNumber}.pdf`)
   return ''

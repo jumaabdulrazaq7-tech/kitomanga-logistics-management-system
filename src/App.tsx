@@ -37,6 +37,7 @@ const Expenses = lazy(() => import('./screens/Expenses'))
 const Settings = lazy(() => import('./screens/Settings'))
 const AgentConnections = lazy(() => import('./screens/AgentConnections'))
 const AssistantAccess = lazy(() => import('./screens/AssistantAccess'))
+const AttachPaymentPhoto = lazy(() => import('./screens/AttachPaymentPhoto'))
 const AssistantConsent = lazy(() => import('./screens/AssistantConsent'))
 const StaffRoles = lazy(() => import('./screens/StaffRoles'))
 const FinancialReports = lazy(() => import('./screens/FinancialReports'))
@@ -294,6 +295,12 @@ export default function App() {
 
   if (!dataLoaded) {
     return <AppLoading label="Loading cargo operations" />
+  }
+
+  // The link ChatGPT or Claude gives after a payment, for adding its picture.
+  const attachTo = new URLSearchParams(window.location.search).get('attach')
+  if (attachTo && hasPermission(currentUser?.role, 'payments.create', currentUser?.permissionsMode, currentUser?.permissions)) {
+    return <><Suspense fallback={<PageLoader />}><AttachPaymentPhoto receipts={attachTo.toUpperCase().split(',').map(number => number.trim())} /></Suspense><Toaster position="top-right" /></>
   }
 
   const allowed = (item: NavItem) => (!item.managersOnly || currentUser?.role === 'Admin' || currentUser?.role === 'Manager') && hasPermission(

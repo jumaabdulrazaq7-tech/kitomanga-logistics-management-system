@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### ChatGPT and Claude can do everything except delete or void shipments
+- Correct a saved shipment or invoice (kg, CBM, rate, items, discount, currency,
+  date), change or remove an extra charge, refund a payment (Admin), cancel an
+  expense or account entry, and combine a customer's invoices.
+- Payments in another currency than the invoice, and more than is owed: the rest
+  is kept as an advance (new account 2050 Customer Advances; exchange differences
+  go to 4095) and used on later invoices. Customer Profile shows the advance with
+  a "Use advance" button; ledger, statement, receipts and Payments show it.
+- One confirmation can cover up to 25 entries, saved all or none.
+- A photo or PDF can be attached while recording a payment (ChatGPT directly,
+  Claude through a link to the new `/?attach=` page).
+- Secure links to invoices, receipts, GRNs, combined invoices and statements,
+  with WhatsApp and email messages ready, and every report as tables in the chat.
+- Migration 20261230180000; redeploy `ai-assistant` and `shared-document`.
+
 ### Work in the app by telling ChatGPT or Claude what to do
 - New Edge Function `ai-assistant`: a remote MCP server that an Admin or Manager
   adds in ChatGPT or Claude, whichever they choose, and signs in to with their

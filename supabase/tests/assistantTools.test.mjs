@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { createBackend, ADMIN_ID } from '../../scripts/e2e/localBackend.mjs'
+import { balanceSheet, cashFlow, convertDatasetToCurrency, incomeStatement } from '../../src/lib/accounting.ts'
 import { handleMcpMessage, TOOLS } from '../functions/_shared/assistant-tools.ts'
 
 // 20261229200000_assistant_entries and the ai-assistant tools, run against the real
@@ -13,13 +14,17 @@ const db = createClient(url, 'test-key', {
   auth: { persistSession: false, autoRefreshToken: false },
   global: { fetch: async (input, init = {}) => {
     const saving = String(input).includes('/rpc/save_through_assistant')
+    if (String(input).includes('/storage/v1/')) {
+      const stored = await backend.handleBinary(init.method ?? 'GET', String(input), Object.fromEntries(new Headers(init.headers)), Buffer.from(init.body))
+      return new Response(JSON.stringify(stored.json), { status: stored.status, headers: { 'content-type': 'application/json' } })
+    }
     if (saving && failNext === 'before') { failNext = null; throw new TypeError('fetch failed') }
     const answer = await backend.handle(init.method ?? 'GET', String(input), Object.fromEntries(new Headers(init.headers)), init.body)
     if (saving && failNext === 'after') { failNext = null; throw new TypeError('fetch failed') }
     return new Response(answer.body === null && answer.status === 204 ? null : JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json' } })
   } },
 })
-const context = { db, userId: ADMIN_ID, secret: 'test-secret' }
+const context = { db, userId: ADMIN_ID, secret: 'test-secret', appUrl: 'https://app.example.test' }
 let checks = 0
 const pass = text => { checks++; console.log('PASS:', text) }
 const rpc = (method, params, ctx = context) => handleMcpMessage({ jsonrpc: '2.0', id: 1, method, params }, ctx)
@@ -58,10 +63,13 @@ try {
   const { tools } = (await rpc('tools/list')).result
   assert.equal(tools.length, TOOLS.length)
   for (const tool of tools) {
-    assert.equal('confirmation_code' in tool.inputSchema.properties, !tool.annotations.readOnlyHint, tool.name)
+    const direct = ['get_document', 'attach_payment_photo'].includes(tool.name)
+    assert.equal('confirmation_code' in tool.inputSchema.properties, !tool.annotations.readOnlyHint && !direct, tool.name)
+    assert.deepEqual(tool._meta?.['openai/fileParams'], tool.inputSchema.properties.photo ? ['photo'] : undefined, tool.name)
     for (const name of tool.inputSchema.required ?? []) assert.ok(tool.inputSchema.properties[name], `${tool.name}.${name}`)
   }
-  assert.ok(!tools.some(tool => /delete|void|refund|staff/.test(tool.name)))
+  // Deleting and voiding shipments stays in the app.
+  assert.ok(!tools.some(tool => /delete|void|staff/.test(tool.name)))
   pass('the server lists its tools; every one that saves needs a confirmation code')
 
   // ---- reading ----
@@ -92,7 +100,7 @@ try {
   pass('a preview saves nothing, and a code works only for the same details and half hour')
 
   const paid = await call('record_payment', { ...pay, confirmation_code: shown.code })
-  assert.match(paid.text, /^SAVED\.\nPayment USD 100 recorded, receipt KML-RCP-\d{8}-\d{4}\. Left on invoice .*: USD 170\.$/)
+  assert.match(paid.text, /^SAVED\.\nPayment USD 100 recorded, receipt KML-RCP-\d{8}-\d{4}\. Left on invoice .*: USD 170\.\nTo add a photo of the payment, open: https:\/\/app\.example\.test\/\?attach=KML-RCP-\d{8}-\d{4}$/)
   const again = await call('record_payment', { ...pay, confirmation_code: shown.code })
   assert.match(again.text, /^Already saved earlier/)
   assert.equal(await count('payment_records'), before + 1)
@@ -121,14 +129,14 @@ try {
   pass('if the balance moved after the preview, a new preview is shown instead')
 
   await refused('record_payment', { ...pay, amount: 101 }, /only has USD 100 left/)
-  await refused('record_payment', { ...pay, currency: 'TZS' }, /must be in USD/)
   await refused('record_payment', { ...pay, method: 'Bitcoin' }, /must be one of/)
   await refused('record_payment', { ...pay, date: '2999-01-01' }, /future/)
   await refused('record_payment', { ...pay, date: '2026-02-30' }, /real date/)
   await refused('record_payment', { ...pay, amount: '100' }, /must be a number/)
   await refused('record_payment', { ...pay, customer: 'Demo Customer One' }, /not both/)
   await refused('record_payment', { ...pay, extra: 1 }, /Unknown detail/)
-  await refused('record_payment', { shipment: first.shipment }, /Missing: amount, currency, method/)
+  await refused('record_payment', { shipment: first.shipment }, /Missing: amount, currency/)
+  await refused('record_payment', { ...pay, method: undefined }, /Missing: method/)
   pass('wrong amounts, currencies, dates and methods are refused with a reason')
 
   // ---- customer, shipment, charges, customer-wide payment ----
@@ -201,6 +209,189 @@ try {
   assert.match((await preview('set_exchange_rate', { usd_to_tzs: 265 })).text, /Warning: this is 90% away/)
   pass('the exchange rate can be set, with a warning when it looks wrong')
 
+  // ---- corrections ----
+  const fix = { shipment: cargo.shipment, reason: 'Weighed again' }
+  const wide = await save('correct_shipment', { ...fix, weight_kg: 14.5, change_items: [{ item: 'simu', quantity: 3 }, { item: 'Nguo', description: 'Nguo za watoto' }], add_items: [{ description: 'Viatu', quantity: 4, price_per_piece: 5 }], shipment_date: '2026-12-01' })
+  // (14.5 kg x 10 + 3 x 15 + 4 x 5) = USD 210 x 2600 = TZS 546,000, before 403,000; other charges 32,200.
+  assert.match(wide.preview, /Weight \(kg\): 12.5 -> 14.5/)
+  assert.match(wide.preview, /Item: 2 PCS Simu at USD 15 each -> 3 PCS Simu at USD 15 each/)
+  assert.match(wide.preview, /Item added: 4 PCS Viatu at USD 5 each/)
+  assert.match(wide.preview, /Invoice total: TZS 435,200 -> TZS 578,200/)
+  assert.match(wide.preview, /Balance after: TZS \S+/)
+  const corrected = await read('get_shipment', { shipment: cargo.shipment })
+  assert.deepEqual([corrected.kg, corrected.total_due, corrected.date, corrected.description, corrected.pieces], [14.5, 578200, '2026-12-01', 'Nguo za watoto, Simu, Viatu', 10])
+  assert.deepEqual(corrected.items.map(item => [item.description, Number(item.quantity)]), [['Nguo za watoto', 3], ['Simu', 3], ['Viatu', 4]])
+  const kept = await one('select before_snapshot from public.shipment_invoice_corrections order by created_at desc limit 1')
+  assert.equal(kept.before_snapshot.shipment_items.length, 2)
+  assert.equal((await call('correct_shipment', { ...fix, weight_kg: 14.5, change_items: [{ item: 'simu', quantity: 3 }, { item: 'Nguo', description: 'Nguo za watoto' }], add_items: [{ description: 'Viatu', quantity: 4, price_per_piece: 5 }], shipment_date: '2026-12-01', confirmation_code: wide.code })).text.startsWith('Already saved'), true)
+  await save('correct_shipment', { ...fix, change_items: [{ item: 'Viatu', remove: true }], discount: 6000, discount_reason: 'Loyal customer' })
+  assert.equal((await read('get_shipment', { shipment: cargo.shipment })).total_due, 520200)
+  await save('correct_shipment', { ...fix, rate_usd: 11 })
+  assert.equal((await read('get_shipment', { shipment: cargo.shipment })).total_due, 557900)
+  await refused('correct_shipment', { ...fix, weight_kg: 1, rate_usd: 1 }, /already paid/)
+  await refused('correct_shipment', { ...fix, invoice_currency: 'USD' }, /currency cannot change/)
+  await refused('correct_shipment', { ...fix, change_items: [{ item: 'Gari', quantity: 1 }] }, /No item matches/)
+  await refused('correct_shipment', { ...fix, weight_kg: 14.5 }, /Nothing to change/)
+  await assert.rejects(() => backend.q(`delete from public.shipment_items where description = 'Simu'`), /immutable/)
+  pass('kg, rate, items, discount and date of an issued invoice can be corrected, and the old figures are kept')
+
+  await save('correct_invoice_charge', { shipment: cargo.shipment, charge: 'Clearing', new_amount: 3000, reason: 'Typed wrong' })
+  await save('correct_invoice_charge', { shipment: cargo.shipment, charge: 'packing', remove: true, reason: 'Not needed' })
+  assert.equal((await read('get_shipment', { shipment: cargo.shipment })).total_due, 557900 + 2000 - 5200)
+  await refused('correct_invoice_charge', { shipment: cargo.shipment, charge: 'packing', remove: true, reason: 'x' }, /No charge matches/)
+  pass('extra charges can be changed and removed')
+
+  // ---- other currency, advances, refunds ----
+  const owes = async () => (await read('get_customer', { customer: 'Neema Mfano' }))
+  const debt = (await owes()).owes.TZS
+  const dollars = await save('record_payment', { shipment: cargo.shipment, amount: 10, currency: 'USD', method: 'Cash', exchange_rate: 2500 })
+  assert.match(dollars.preview, /Payment received: USD 10\n[\s\S]*Exchange rate: 1 USD = TZS 2500\nWorth: TZS 25,000/)
+  assert.equal((await owes()).owes.TZS, debt - 25000)
+  // USD 10 is worth more in the books than TZS 25,000 at 2,600: the rest is an exchange gain.
+  assert.equal((await one(`select sum(l.credit - l.debit)::numeric(18,2)::text as gain from public.journal_lines l join public.accounting_accounts a on a.id = l.account_id where a.code = '4095'`)).gain, '0.38')
+  await refused('record_payment', { customer: 'Neema Mfano', amount: 9000000, currency: 'TZS', method: 'Cash' }, /keep the rest as an advance/)
+  const extra = await save('record_payment', { customer: 'Neema Mfano', amount: 9000000, currency: 'TZS', method: 'Bank Transfer', keep_rest_as_advance: true })
+  const rest = 9000000 - (debt - 25000)
+  assert.ok(extra.preview.includes(`Kept as advance: TZS ${rest.toLocaleString('en-US')}`))
+  assert.deepEqual((await owes()).owes, {})
+  assert.deepEqual((await owes()).advances.map(item => item.left), [rest])
+  const refundOf = async tracking => (await read('get_shipment', { shipment: tracking })).payments.filter(item => item.status === 'POSTED').map(item => item.receipt_number)
+  await save('refund_payment', { receipts: [(await refundOf(cargo.shipment)).at(-1)], reason: 'Wrong invoice' })
+  const open = (await owes()).owes.TZS
+  assert.ok(open > 0)
+  const used = await save('record_payment', { customer: 'Neema Mfano', amount: 1000, currency: 'TZS', use_advance: true })
+  assert.match(used.preview, /Use advance: TZS 1,000\n[\s\S]*From advance KML-RCP-/)
+  assert.equal((await owes()).owes.TZS, open - 1000)
+  assert.deepEqual((await owes()).advances.map(item => item.left), [rest - 1000])
+  await refused('record_payment', { customer: 'Neema Mfano', amount: 9e6, currency: 'TZS', use_advance: true }, /only owes|only has/)
+  const advanceReceipt = (await owes()).advances[0].receipt
+  await refused('refund_payment', { receipts: [advanceReceipt], reason: 'x', confirmation_code: (await preview('refund_payment', { receipts: [advanceReceipt], reason: 'x' })).code }, /has been used on invoices/)
+  await refused('refund_payment', { receipts: ['KML-RCP-1'], reason: 'x' }, /No payment has/)
+  const balanced = async () => { const sums = await one('select sum(debit)::numeric(18,2)::text as debit, sum(credit)::numeric(18,2)::text as credit from public.accounting_trial_balance'); assert.equal(sums.debit, sums.credit) }
+  await balanced()
+  const today = await read('list_entries', { kind: 'payments' })
+  assert.ok(!today.entries.filter(row => row.kind === 'FROM_ADVANCE').some(row => !row.customer))
+  // The demo payment (150), 170 paid above, and the USD 10 received for a TZS invoice.
+  assert.equal(today.posted_totals.USD, 330)
+  pass('money in another currency, advances, using them and refunds keep the customer and the books right')
+
+  // ---- expenses and entries typed by mistake ----
+  const wrong = (await read('list_entries', { kind: 'expenses' })).entries[0].expense_number
+  await save('cancel_entry', { entry: wrong, reason: 'Entered twice' })
+  await refused('cancel_entry', { entry: wrong, reason: 'x' }, /already voided/)
+  const invoiceEntry = (await one(`select entry_number from public.journal_entries where reference_type = 'INVOICE' and status = 'POSTED' limit 1`)).entry_number
+  await refused('cancel_entry', { entry: invoiceEntry, reason: 'x' }, /cannot be cancelled here/)
+  const forced = await db.rpc('save_through_assistant', { p_request_id: randomUUID(), p_tool: 'cancel_entry', p_summary: 'x', p_args: { entryId: (await one('select id from public.journal_entries where entry_number = $1', [invoiceEntry])).id, reason: 'x' } })
+  assert.match(forced.error.message, /Only a posted expense or account entry/)
+  await balanced()
+  pass('an expense typed by mistake can be cancelled; an invoice cannot')
+
+  // ---- many entries, one confirmation ----
+  const list25 = { entries: [
+    { tool: 'add_customer', details: { name: 'Baraka Mpya', phone: '0700000009' } },
+    { tool: 'create_shipment', details: { customer: 'entry 1', method: 'Air Cargo', destination_city: 'Mwanza', weight_kg: 10, invoice_currency: 'USD', items: [{ description: 'Vitabu', quantity: 2 }] } },
+    { tool: 'create_shipment', details: { customer: 'Baraka Mpya', method: 'Air Cargo', destination_city: 'Mwanza', weight_kg: 5, invoice_currency: 'USD', items: [{ description: 'Dawa', quantity: 1 }] } },
+    { tool: 'add_invoice_charges', details: { shipment: 'entry 2', charges: [{ name: 'Transport', amount: 20, currency: 'USD' }] } },
+    { tool: 'record_payment', details: { customer: 'Baraka Mpya', amount: 130, currency: 'USD', method: 'Cash' } },
+  ] }
+  const many = await save('save_entries', list25)
+  assert.match(many.preview, /5\. Payment received: USD 130[\s\S]*Customer owes: USD 170 -> USD 40/)
+  assert.match(many.text, /1\. Customer Baraka Mpya registered as KML-CUS-\d+\.\n2\. Shipment KML-SHP-\S+ created for Baraka Mpya/)
+  assert.match(many.text, /\?attach=KML-RCP-\S+,KML-RCP-/)
+  assert.deepEqual((await read('get_customer', { customer: 'Baraka Mpya' })).owes, { USD: 40 })
+  const customersBefore = await count('customers')
+  await refused('save_entries', { entries: [{ tool: 'add_customer', details: { name: 'Nobody' } }, { tool: 'delete_shipment', details: {} }] }, /Entry 2: "delete_shipment" cannot be saved/)
+  await refused('save_entries', { entries: [{ tool: 'record_expense', details: { amount: 5 } }] }, /Entry 1 \(Record an expense\): Missing/)
+  const doomed = { entries: [{ tool: 'add_customer', details: { name: 'Nobody' } }, { tool: 'update_shipment_status', details: packed }] }
+  await refused('save_entries', { ...doomed, confirmation_code: (await preview('save_entries', doomed)).code }, /Nothing was saved. Entry 2 failed: .*Packing List box/)
+  assert.equal(await count('customers'), customersBefore)
+  pass('many entries are saved with one confirmation, later ones using earlier ones, all or none')
+
+  // ---- combined invoice ----
+  const joint = await save('create_combined_invoice', { customer: 'Baraka Mpya', currency: 'USD' })
+  const jointNumber = /Combined invoice (\S+) made/.exec(joint.text)[1]
+  await save('record_payment', { combined_invoice: jointNumber, amount: 15, currency: 'USD', method: 'Cash' })
+  assert.deepEqual((await read('get_customer', { customer: 'Baraka Mpya' })).owes, { USD: 25 })
+  await refused('record_payment', { combined_invoice: jointNumber, amount: 26, currency: 'USD', method: 'Cash' }, /only has USD 25 left/)
+
+  // ---- documents ----
+  const baraka = (await read('find_shipments', { customer: 'Baraka Mpya' })).shipments[0]
+  const receipt = (await read('get_shipment', { shipment: baraka.shipment })).payments[0]?.receipt_number ?? advanceReceipt
+  for (const [document, args] of [['invoice', { number: baraka.invoice }], ['goods_received_note', { number: baraka.shipment }], ['receipt', { number: receipt }], ['receipt', { number: advanceReceipt }], ['combined_invoice', { number: jointNumber }], ['statement', { customer: 'Baraka Mpya' }]]) {
+    const made = await read('get_document', { document, ...args })
+    const token = /^https:\/\/app\.example\.test\/\?document=([0-9a-f]{64})$/.exec(made.link)?.[1]
+    assert.ok(token, made.link)
+    if (args.customer || document === 'invoice') assert.match(made.whatsapp, /^https:\/\/wa\.me\/255700000009\?text=/)
+    await backend.db.exec('reset role')
+    const opened = (await one('select public.open_document_share($1) as r', [token])).r
+    assert.equal(opened.ok, true)
+    assert.ok(opened.payload.settings.company_name)
+    assert.doesNotMatch(JSON.stringify(opened.payload), /journal|rate_source|override_reason|internal_note|updated_by/)
+  }
+  await save('cancel_combined_invoice', { combined_invoice: jointNumber, reason: 'Test' })
+  await refused('get_document', { document: 'combined_invoice', number: jointNumber }, /was cancelled/)
+  pass('every document gets a secure link and a ready WhatsApp message')
+
+  // ---- photo of a payment ----
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)])
+  let served = jpeg
+  const withFiles = { ...context, fetchFile: async () => new Response(served) }
+  const photo = { download_url: 'https://files.example.test/a?sig=1', file_id: 'file_1', mime_type: 'image/jpeg', file_name: 'slip.jpg' }
+  const slip = { customer: 'Baraka Mpya', amount: 5, currency: 'USD', method: 'M-Pesa' }
+  const asked = await call('record_payment', { ...slip, photo }, withFiles)
+  assert.match(asked.text, /photo will be attached after saving/)
+  const attached = await call('record_payment', { ...slip, photo: { ...photo, download_url: 'https://files.example.test/a?sig=2' }, confirmation_code: codeIn(asked.text) }, withFiles)
+  assert.match(attached.text, /^SAVED[\s\S]*Photo attached to KML-RCP-/)
+  assert.equal(await count('payment_attachments'), 1)
+  const second5 = await save('record_payment', slip)
+  const number5 = /attach=(\S+)/.exec(second5.text)[1]
+  served = Buffer.from('<html>not a picture</html>')
+  assert.match((await call('attach_payment_photo', { receipts: [number5], photo }, withFiles)).text, /NOT attached: only JPG, PNG or PDF.*\?attach=/)
+  assert.match((await call('attach_payment_photo', { receipts: [number5], photo: { ...photo, download_url: 'http://10.0.0.1/a' } }, withFiles)).text, /NOT attached: the photo has no usable address/)
+  served = jpeg
+  assert.match((await call('attach_payment_photo', { receipts: [number5], photo }, withFiles)).text, /^Photo attached/)
+  assert.match((await call('attach_payment_photo', { receipts: [number5], photo }, withFiles)).text, /already has a photo/)
+  assert.match((await call('attach_payment_photo', { receipts: [number5] })).text, /\?attach=KML-RCP/)
+  pass('a photo of the payment is attached, or a link to add it is given')
+
+  // ---- reports ----
+  const report = async (name, args = {}) => { const answer = await read('get_report', { report: name, ...args }); return answer.sections }
+  const [income, costs] = await report('profit_and_loss')
+  assert.ok(income.rows.length > 1 && costs.rows.at(-1)[0] === 'Net profit')
+  const sheet = (await report('balance_sheet'))[0].rows
+  assert.equal(sheet.at(-1)[2], sheet.at(-2)[2])
+  assert.equal((await report('cash_flow', { currency: 'TZS' }))[0].rows.length, 4)
+  assert.ok((await report('trial_balance'))[0].rows.some(row => row[1] === 'Customer Advances'))
+  assert.ok((await report('receivables'))[1].rows.length)
+  const ledger = await report('customer_ledger', { customer: 'Neema Mfano' })
+  // What the ledger ends with is the debt less the advance the customer still has.
+  const tzs = ledger.find(section => section.title === 'Ledger in TZS').rows.at(-1).at(-1)
+  const state = await owes()
+  assert.equal(Number(tzs.replace(/[^\d-]/g, '')), Math.round((state.owes.TZS ?? 0) - state.advances[0].left))
+  assert.ok((await report('customer_balances'))[0].rows.length >= 4)
+  for (const name of ['cargo_moved', 'cargo_by_customer', 'cargo_by_destination', 'cargo_in_hand']) assert.ok((await report(name))[0].rows.length, name)
+  await refused('get_report', { report: 'customer_ledger' }, /which customer/)
+  // The same figures as the Financial Reports screen works out in the browser.
+  const books = {
+    accounts: (await backend.q('select * from public.accounting_accounts')).map(row => ({ id: row.id, code: row.code, name: row.name, accountType: row.account_type })),
+    entries: (await backend.q('select *, entry_date::text as day from public.journal_entries')).map(row => ({ id: row.id, entryDate: row.day, status: row.status, referenceType: row.reference_type })),
+    lines: (await backend.q('select * from public.journal_lines')).map(row => ({ journalEntryId: row.journal_entry_id, accountId: row.account_id, debit: Number(row.debit), credit: Number(row.credit) })),
+  }
+  const dayRates = (await backend.q('select *, rate_date::text as day from public.exchange_rates')).map(row => ({ id: row.id, rateDate: row.day, baseCurrency: row.base_currency, usdToTzs: Number(row.usd_to_tzs), usdToAed: Number(row.usd_to_aed) }))
+  const { policy, today: lastDay } = await one(`select exchange_rate_policy as policy, public.business_today()::text as today from public.company_settings where id = 'default'`)
+  const amountIn = value => Number(value.replace(/[^\d.-]/g, ''))
+  for (const currency of ['USD', 'TZS', 'AED']) {
+    const { dataset } = convertDatasetToCurrency(books, currency, dayRates, policy)
+    const [, spending] = await report('profit_and_loss', { currency })
+    const close = (shown, expected, label) => assert.ok(Math.abs(amountIn(shown) - expected) <= (currency === 'TZS' ? 0.51 : 0.011), `${label} ${currency}: ${shown} / ${expected}`)
+    close(spending.rows.at(-1)[1], incomeStatement(dataset, undefined, lastDay).netProfit, 'net profit')
+    close((await report('balance_sheet', { currency }))[0].rows.at(-2)[2], balanceSheet(dataset, lastDay).totalAssets, 'assets')
+    const cash = cashFlow(dataset, undefined, lastDay)
+    const shown = (await report('cash_flow', { currency }))[0].rows
+    close(shown[0][1], cash.customerReceipts, 'receipts'); close(shown[2][1], cash.expensePayments, 'spending'); close(shown[3][1], cash.netOperatingCash, 'cash')
+  }
+  pass('the reports come back as tables and agree with the balances')
+
   // ---- log and access ----
   const log = await read('list_entries', { kind: 'made_by_assistant' })
   assert.equal(log.found, await count('assistant_entries'))
@@ -222,9 +413,11 @@ try {
   assert.equal((await call('find_customers', {}, asManager)).isError, false)
   assert.equal((await db.from('assistant_entries').select('request_id')).data.length, 0)
   await refused('record_payment', { ...pay, confirmation_code: shown.code }, /not for these details/, asManager)
+  await refused('refund_payment', { receipts: [number5], reason: 'x' }, /Only an Admin/, asManager)
   await backend.q("select set_config('request.jwt.claim.sub', '', false)")
   await backend.q(`update public.staff_profiles set permissions_mode='CUSTOM', permissions='{customers.view}' where id=$1`, [manager])
   await refused('record_payment', pay, /does not have permission/, asManager)
+  await refused('save_entries', { entries: [{ tool: 'record_payment', details: pay }] }, /does not have permission/, asManager)
   await backend.q("select set_config('request.jwt.claim.sub', '', false)")
   await backend.q(`update public.staff_profiles set active=false where id=$1`, [manager])
   await refused('find_customers', {}, /not active/, asManager)

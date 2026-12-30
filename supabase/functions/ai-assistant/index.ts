@@ -6,7 +6,9 @@
 import { bearerToken, envKey, publicClient, userClient } from '../_shared/supabase.ts'
 import { handleMcpMessage, type AssistantDb } from '../_shared/assistant-tools.ts'
 
-const MAX_BODY = 100_000
+const MAX_BODY = 200_000
+// Set the APP_URL secret if the app moves to another address.
+const APP_URL = 'https://app.kitomangalogistics.com'
 
 function reply(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(body === null ? null : JSON.stringify(body), {
@@ -51,6 +53,7 @@ export async function handleRequest(request: Request): Promise<Response> {
     db: userClient(token) as unknown as AssistantDb,
     userId: data.user.id,
     secret: envKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY'),
+    appUrl: (Deno.env.get('APP_URL') || APP_URL).replace(/\/+$/, ''),
   })
   return answer === null ? reply(null, 202) : reply(answer)
 }

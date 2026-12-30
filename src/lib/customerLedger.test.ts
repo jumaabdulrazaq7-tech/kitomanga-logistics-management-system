@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { CargoExtraCharge, PaymentRecord, Shipment } from '../types'
-import { customerAccountSummary } from './customerAccount.ts'
+import { customerAccountSummary, moneyReceived, openAdvances } from './customerAccount.ts'
 import { currencyLedgers, formatBalance, ledgerEntriesByCustomer, ledgerSections, openInvoices } from './customerLedger.ts'
 
 const shipment = (id: string, createdAt: string, totalAmount: number, amountPaid: number, extra: Partial<Shipment> = {}) =>
@@ -62,4 +62,19 @@ test('the table opens and closes with the balances, and Excel gets plain numbers
 test('money paid ahead is shown as a credit', () => {
   assert.equal(formatBalance(-12.5, 'USD'), '$ 12.50 CR')
   assert.equal(formatBalance(0, 'USD'), '$ 0.00')
+})
+
+test('an advance is credit without an invoice, and using it moves no new money', () => {
+  const advance = payment('', '2026-12-01', 100, { id: 'adv', kind: 'ADVANCE', customerId: 'c1', shipmentId: undefined, receiptNumber: 'RCP-A' })
+  const used = payment('3', '2026-12-20', 2600, { id: 'use', kind: 'FROM_ADVANCE', customerId: 'c1', advancePaymentId: 'adv', currency: 'TZS', receivedAmount: 1, receivedCurrency: 'USD', receivedRate: 2600, receiptNumber: 'RCP-U' })
+  const all = [...payments, advance, used]
+  const own = ledgerEntriesByCustomer(shipments, all, charges).get('c1')!
+  const [usd, tzs] = currencyLedgers(own)
+  assert.equal(usd.closing, 65 - 99)
+  assert.equal(usd.paid, 260 + 99)
+  assert.equal(tzs.closing, 2400)
+  assert.deepEqual(openInvoices(own).map(row => [row.invoiceNumber, row.balance]), [['INV-1', 65], ['INV-3', 2400]])
+  assert.deepEqual(openAdvances('c1', all).map(row => row.left), [99])
+  assert.equal(moneyReceived(used), null)
+  assert.deepEqual(moneyReceived({ ...used, kind: 'PAYMENT' }), { amount: 1, currency: 'USD' })
 })
