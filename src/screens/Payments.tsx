@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { businessToday } from '../lib/businessDate'
 import { useAppStore } from '../store/useAppStore'
 import { formatAmount, paymentMethodOptions } from '../types'
-import type { Currency } from '../types'
+import type { Currency, PaymentRecord } from '../types'
 import { PaymentBadge } from '../components/StatusBadge'
 import Modal from '../components/Modal'
 import ReceiptFilePicker from '../components/ReceiptFilePicker'
@@ -13,7 +13,8 @@ import PageHeader from '../components/PageHeader'
 import { useAuthStore, canUser } from '../store/useAuthStore'
 import { downloadCsv } from '../lib/csv'
 import Pager, { usePaged } from '../components/Pager'
-import { printPaymentReceipt } from '../lib/pdf'
+import { moneyReceived } from '../lib/customerAccount'
+import { printAdvanceReceipt, printPaymentReceipt } from '../lib/pdf'
 import { shipmentFinancialSummary } from '../lib/accounting'
 import toast from 'react-hot-toast'
 import type { Screen } from '../App'
@@ -54,7 +55,7 @@ export default function Payments({ onNavigate }: Props) {
       const lq = q.toLowerCase()
       list = list.filter(p => {
         const s = getShipment(p.shipmentId)
-        const c = s ? getCustomer(s.customerId) : null
+        const c = getCustomer(p.customerId ?? s?.customerId ?? '')
         return p.receiptNumber.toLowerCase().includes(lq) ||
           s?.trackingNumber.toLowerCase().includes(lq) ||
           (p.shipmentTrackingSnapshot ?? '').toLowerCase().includes(lq) ||
@@ -74,14 +75,17 @@ export default function Payments({ onNavigate }: Props) {
     downloadCsv(`payments_${businessToday()}`, ['Receipt #', 'Date', 'Tracking #', 'Customer', 'Customer No', 'Amount', 'Currency', 'Method', 'Status', 'Note', 'Recorded by'],
       filtered.map(p => {
         const shipment = getShipment(p.shipmentId)
-        const customer = shipment ? getCustomer(shipment.customerId) : undefined
-        return [p.receiptNumber, p.date, shipment?.trackingNumber || p.shipmentTrackingSnapshot, customer?.company || customer?.name, customer?.customerCode, p.amount, p.currency, p.method, p.status, p.note, p.createdBy]
+        const customer = getCustomer(p.customerId ?? shipment?.customerId ?? '')
+        return [p.receiptNumber, p.date, shipment?.trackingNumber || p.shipmentTrackingSnapshot, customer?.company || customer?.name, customer?.customerCode, p.receivedAmount ?? p.amount, p.receivedCurrency ?? p.currency, p.method, p.status, p.note, p.createdBy]
       }))
   }
 
   const totals = useMemo(() => {
     const byCurrency: Record<string, number> = {}
-    filtered.forEach(p => { byCurrency[p.currency] = (byCurrency[p.currency] || 0) + p.amount })
+    filtered.forEach(p => {
+      const money = moneyReceived(p)
+      if (money) byCurrency[money.currency] = (byCurrency[money.currency] || 0) + money.amount
+    })
     return byCurrency
   }, [filtered])
 
@@ -138,6 +142,13 @@ export default function Payments({ onNavigate }: Props) {
     } finally {
       setSaving(false)
     }
+  }
+
+  function printReceipt(payment: PaymentRecord) {
+    const shipment = getShipment(payment.shipmentId)
+    const customer = getCustomer(payment.customerId ?? shipment?.customerId ?? '')
+    if (payment.kind === 'ADVANCE' && customer) void printAdvanceReceipt(payment, customer, settings)
+    else if (shipment && customer) void printPaymentReceipt(payment, shipment, customer, settings, getPaymentsForShipment(shipment.id), getExtraChargesForShipment(shipment.id))
   }
 
   async function handleDelete() {
@@ -208,7 +219,7 @@ export default function Payments({ onNavigate }: Props) {
               {filtered.length === 0 && <tr><td colSpan={8} className="text-center py-12 text-slate-400 text-sm">No payments found.</td></tr>}
               {paged.visible.map(p => {
                 const s = getShipment(p.shipmentId)
-                const c = s ? getCustomer(s.customerId) : null
+                const c = getCustomer(p.customerId ?? s?.customerId ?? '')
                 const payStatus = s ? financialSummary(s).paymentStatus : null
                 return (
                   <tr key={p.id} className="hover:bg-slate-50 transition-colors">
@@ -216,19 +227,19 @@ export default function Payments({ onNavigate }: Props) {
                     <td className="px-4 py-3.5">
                       {s
                         ? <button onClick={() => onNavigate('shipment-detail', s.id)} className="font-mono text-xs text-navy-700 hover:underline">{s.trackingNumber}</button>
-                        : <span className="font-mono text-xs text-slate-400" title="Shipment deleted — financial record retained">{p.shipmentTrackingSnapshot || '—'}</span>}
+                        : <span className="font-mono text-xs text-slate-400" title={p.kind === 'ADVANCE' ? undefined : 'Shipment deleted — financial record retained'}>{p.kind === 'ADVANCE' ? 'Advance payment' : p.shipmentTrackingSnapshot || '—'}</span>}
                     </td>
                     <td className="px-4 py-3.5">
                       <div className="font-medium text-slate-800 truncate max-w-[160px]"><CustomerLink customerId={c?.id} onNavigate={onNavigate}>{c?.company || c?.name || (!s ? 'Shipment deleted' : '—')}</CustomerLink></div>
                     </td>
                     <td className="px-4 py-3.5 text-slate-600 text-xs">{p.method}</td>
-                    <td className="px-4 py-3.5 text-right"><span className="font-semibold tabular text-emerald-700">{formatAmount(p.amount, p.currency)}</span></td>
+                    <td className="px-4 py-3.5 text-right"><span className="font-semibold tabular text-emerald-700">{formatAmount(p.amount, p.currency)}</span>{p.receivedCurrency && p.receivedCurrency !== p.currency && <div className="text-[11px] text-slate-400">{formatAmount(p.receivedAmount ?? 0, p.receivedCurrency)}</div>}</td>
                     <td className="px-4 py-3.5 text-slate-600 text-xs tabular">{p.date}</td>
                     <td className="px-4 py-3.5 text-center">{payStatus && <PaymentBadge status={payStatus} />}</td>
                     <td className="px-4 py-3.5">
                       <div className="flex items-center justify-end gap-1">
                         <PaymentReceiptButton payment={p} compact />
-                        <button onClick={() => s && c && printPaymentReceipt(p, s, c, settings, getPaymentsForShipment(s.id), getExtraChargesForShipment(s.id))} title="Print Receipt" className="p-1.5 rounded-md hover:bg-slate-100 text-slate-400 hover:text-slate-600"><PrintIcon /></button>
+                        <button onClick={() => printReceipt(p)} title="Print Receipt" className="p-1.5 rounded-md hover:bg-slate-100 text-slate-400 hover:text-slate-600"><PrintIcon /></button>
                         {p.status !== 'POSTED' && !p.accountingJournalEntryId && <button onClick={() => setDeleteTarget(p.id)} title="Delete" className="p-1.5 rounded-md hover:bg-red-50 text-slate-400 hover:text-red-500"><TrashIcon /></button>}
                       </div>
                     </td>
@@ -242,9 +253,9 @@ export default function Payments({ onNavigate }: Props) {
           {filtered.length === 0 && <p className="px-4 py-10 text-center text-sm text-slate-400">No payments found.</p>}
           {paged.visible.map(payment => {
             const shipment = getShipment(payment.shipmentId)
-            const customer = shipment ? getCustomer(shipment.customerId) : null
+            const customer = getCustomer(payment.customerId ?? shipment?.customerId ?? '')
             const paymentStatus = shipment ? financialSummary(shipment).paymentStatus : null
-            return <article key={payment.id} className="p-4"><div className="flex items-start justify-between gap-3"><div><div className="font-mono text-sm font-bold text-navy-700">{payment.receiptNumber}</div>{shipment ? <button onClick={() => onNavigate('shipment-detail', shipment.id)} className="mt-1 min-h-11 py-2 text-left font-mono text-xs font-semibold text-navy-700">{shipment.trackingNumber}</button> : <div className="mt-1 py-2 font-mono text-xs text-slate-400">{payment.shipmentTrackingSnapshot || '—'}</div>}</div>{paymentStatus && <PaymentBadge status={paymentStatus} />}</div><div className="mt-2 font-semibold text-slate-900"><CustomerLink customerId={customer?.id} onNavigate={onNavigate} className="min-h-11">{customer?.company || customer?.name || (!shipment ? 'Shipment deleted' : '—')}</CustomerLink></div><dl className="mt-3 grid grid-cols-2 gap-3 text-xs"><div><dt className="text-slate-400">Method / Date</dt><dd className="mt-1 text-slate-700">{payment.method} · {payment.date}</dd></div><div className="text-right"><dt className="text-slate-400">Amount</dt><dd className="mt-1 font-bold text-emerald-700">{formatAmount(payment.amount, payment.currency)}</dd></div></dl><div className="mt-3"><PaymentReceiptButton payment={payment} /></div><div className="mt-2 grid grid-cols-2 gap-2"><button onClick={() => shipment && customer && printPaymentReceipt(payment, shipment, customer, settings, getPaymentsForShipment(shipment.id), getExtraChargesForShipment(shipment.id))} className="secondary-button min-h-11">Print Receipt</button>{payment.status !== 'POSTED' && !payment.accountingJournalEntryId ? <button onClick={() => setDeleteTarget(payment.id)} className="min-h-11 rounded-lg border border-red-200 text-sm font-semibold text-red-600">Delete</button> : <span className="flex min-h-11 items-center justify-center rounded-lg border border-slate-100 px-2 text-center text-xs text-slate-400">Posted · refund from the shipment</span>}</div></article>
+            return <article key={payment.id} className="p-4"><div className="flex items-start justify-between gap-3"><div><div className="font-mono text-sm font-bold text-navy-700">{payment.receiptNumber}</div>{shipment ? <button onClick={() => onNavigate('shipment-detail', shipment.id)} className="mt-1 min-h-11 py-2 text-left font-mono text-xs font-semibold text-navy-700">{shipment.trackingNumber}</button> : <div className="mt-1 py-2 font-mono text-xs text-slate-400">{payment.kind === 'ADVANCE' ? 'Advance payment' : payment.shipmentTrackingSnapshot || '—'}</div>}</div>{paymentStatus && <PaymentBadge status={paymentStatus} />}</div><div className="mt-2 font-semibold text-slate-900"><CustomerLink customerId={customer?.id} onNavigate={onNavigate} className="min-h-11">{customer?.company || customer?.name || (!shipment ? 'Shipment deleted' : '—')}</CustomerLink></div><dl className="mt-3 grid grid-cols-2 gap-3 text-xs"><div><dt className="text-slate-400">Method / Date</dt><dd className="mt-1 text-slate-700">{payment.method} · {payment.date}</dd></div><div className="text-right"><dt className="text-slate-400">Amount</dt><dd className="mt-1 font-bold text-emerald-700">{formatAmount(payment.amount, payment.currency)}</dd></div></dl><div className="mt-3"><PaymentReceiptButton payment={payment} /></div><div className="mt-2 grid grid-cols-2 gap-2"><button onClick={() => printReceipt(payment)} className="secondary-button min-h-11">Print Receipt</button>{payment.status !== 'POSTED' && !payment.accountingJournalEntryId ? <button onClick={() => setDeleteTarget(payment.id)} className="min-h-11 rounded-lg border border-red-200 text-sm font-semibold text-red-600">Delete</button> : <span className="flex min-h-11 items-center justify-center rounded-lg border border-slate-100 px-2 text-center text-xs text-slate-400">Posted · refund from the shipment</span>}</div></article>
           })}
         </div>
         <Pager {...paged} />

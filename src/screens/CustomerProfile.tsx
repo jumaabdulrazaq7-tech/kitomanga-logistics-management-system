@@ -3,10 +3,10 @@ import toast from 'react-hot-toast'
 import { useAppStore } from '../store/useAppStore'
 import { useAuthStore } from '../store/useAuthStore'
 import { hasPermission } from '../lib/permissions'
-import { customerAccountSummary, isCountedPayment, isCustomerPayment } from '../lib/customerAccount'
+import { customerAccountSummary, isCountedPayment, isCustomerPayment, openAdvances } from '../lib/customerAccount'
 import { ledgerEntriesByCustomer } from '../lib/customerLedger'
 import { generateCustomerStatementPDF, type StatementShipmentRow } from '../lib/pdf'
-import { combinedInvoiceDocument, grnDocument, invoiceDocument, labelDocument, packingListDocument, paymentReceiptDocument, statementDocument } from '../lib/shareableDocuments'
+import { advanceReceiptDocument, combinedInvoiceDocument, grnDocument, invoiceDocument, labelDocument, packingListDocument, paymentReceiptDocument, statementDocument } from '../lib/shareableDocuments'
 import type { ShareableDocument } from '../lib/documentShare'
 import { buildDocuments, canShareFiles, downloadBlob, mergePdfs, shareFiles } from '../lib/documentBundle'
 import { bundleFileName } from '../lib/documentShareText'
@@ -21,6 +21,7 @@ import BulkShareDialog from '../components/BulkShareDialog'
 import CustomerPaymentModal from '../components/CustomerPaymentModal'
 import CustomerLedger from '../components/CustomerLedger'
 import CombinedInvoiceModal from '../components/CombinedInvoiceModal'
+import ConfirmDialog from '../components/ConfirmDialog'
 import Modal from '../components/Modal'
 import type { Screen } from '../App'
 
@@ -78,7 +79,7 @@ export default function CustomerProfile({ customerId, onNavigate }: Props) {
 }
 
 function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; onNavigate: Props['onNavigate'] }) {
-  const { shipments, payments, extraCharges, packingLists, packingBoxes, packingAllocations, customers, settings, getPaymentsForShipment, getExtraChargesForShipment, combinedInvoices: allCombinedInvoices, loadCombinedInvoices, cancelCombinedInvoice } = useAppStore()
+  const { shipments, payments, extraCharges, packingLists, packingBoxes, packingAllocations, customers, settings, getPaymentsForShipment, getExtraChargesForShipment, combinedInvoices: allCombinedInvoices, loadCombinedInvoices, cancelCombinedInvoice, applyAdvance } = useAppStore()
   const currentUser = useAuthStore(s => s.currentUser)
   const can = (code: Parameters<typeof hasPermission>[1]) => hasPermission(currentUser?.role, code, currentUser?.permissionsMode, currentUser?.permissions)
   const canSeePayments = can('payments.view')
@@ -124,8 +125,11 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
   })), [combinedInvoices, summary.rows])
 
   const customerPayments = useMemo(() => payments
-    .filter(payment => isCustomerPayment(payment, shipmentIds))
-    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), [payments, shipmentIds])
+    .filter(payment => isCustomerPayment(payment, shipmentIds, customer.id))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), [payments, shipmentIds, customer.id])
+  const advances = useMemo(() => openAdvances(customer.id, payments), [customer.id, payments])
+  const [advanceUse, setAdvanceUse] = useState<{ advance: PaymentRecord; amount: number; requestId: string } | null>(null)
+  const [usingAdvance, setUsingAdvance] = useState(false)
 
   const ledgerEntries = useMemo(() => ledgerEntriesByCustomer(summary.rows.map(row => row.shipment), payments, extraCharges).get(customer.id) ?? [], [summary.rows, payments, extraCharges, customer.id])
 
@@ -144,8 +148,8 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     }
     if (canSeePayments) {
       for (const payment of customerPayments) {
-        if (!payment.shipmentId) continue
-        rows.push({ key: `rct-${payment.id}`, kind: 'receipt', number: payment.receiptNumber, detail: `${shipmentById.get(payment.shipmentId)?.trackingNumber ?? ''} · ${payment.method}`, date: payment.date, amount: formatAmount(payment.amount, payment.currency), shipmentId: payment.shipmentId, paymentId: payment.id })
+        if (!payment.shipmentId && payment.kind !== 'ADVANCE') continue
+        rows.push({ key: `rct-${payment.id}`, kind: 'receipt', number: payment.receiptNumber, detail: `${payment.shipmentId ? shipmentById.get(payment.shipmentId)?.trackingNumber ?? '' : 'Advance'} · ${payment.method}`, date: payment.date, amount: formatAmount(payment.amount, payment.currency), shipmentId: payment.shipmentId, paymentId: payment.id })
       }
     }
     if (canSeePayments) {
@@ -212,6 +216,10 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
     if (doc.kind === 'invoice' && shipment) return invoiceDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
     if (doc.kind === 'grn' && shipment) return grnDocument(shipment, customer, getPaymentsForShipment(shipment.id), settings, getExtraChargesForShipment(shipment.id))
     if (doc.kind === 'label' && shipment) return labelDocument(shipment, customer, settings)
+    if (doc.kind === 'receipt' && !shipment && doc.paymentId) {
+      const payment = payments.find(candidate => candidate.id === doc.paymentId)
+      return payment ? advanceReceiptDocument(payment, customer, settings) : null
+    }
     if (doc.kind === 'receipt' && shipment && doc.paymentId) {
       const payment = payments.find(candidate => candidate.id === doc.paymentId)
       return payment ? paymentReceiptDocument(payment, shipment, customer, settings, getPaymentsForShipment(shipment.id), getExtraChargesForShipment(shipment.id)) : null
@@ -262,6 +270,20 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
 
   function combinedDocRow(invoice: CombinedInvoice): DocRow {
     return { key: `cinv-${invoice.id}`, kind: 'combined-invoice', number: invoice.invoiceNumber, detail: '', date: invoice.createdAt, combinedInvoiceId: invoice.id }
+  }
+
+  async function confirmUseAdvance() {
+    if (!advanceUse || usingAdvance) return
+    setUsingAdvance(true)
+    try {
+      await applyAdvance(advanceUse)
+      toast.success('Advance used on unpaid invoices.')
+      setAdvanceUse(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The advance could not be used.')
+    } finally {
+      setUsingAdvance(false)
+    }
   }
 
   async function confirmCancelInvoice() {
@@ -436,6 +458,26 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
         </div>
       </section>
 
+      {canSeePayments && advances.length > 0 && (
+        <section className="premium-card mb-5 p-4" data-testid="customer-advances">
+          <h2 className="text-sm font-bold text-slate-900">Advance payments</h2>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {advances.map(({ advance, left }) => {
+              const usable = Math.min(left, summary.byCurrency[advance.currency]?.outstanding ?? 0)
+              return (
+                <li key={advance.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
+                  <span><strong className="text-emerald-700">{formatAmount(left, advance.currency)}</strong> <span className="font-mono text-xs text-slate-500">{advance.receiptNumber} · {advance.date}</span></span>
+                  {canRecordPayments && usable > 0 && <button type="button" onClick={() => setAdvanceUse({ advance, amount: usable, requestId: crypto.randomUUID() })} className="secondary-button min-h-10 text-xs">Use advance</button>}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+      <ConfirmDialog open={advanceUse !== null} title="Use advance" danger={false} busy={usingAdvance} confirmLabel="Use advance"
+        message={advanceUse ? `${formatAmount(advanceUse.amount, advanceUse.advance.currency)} will pay the oldest unpaid invoices.` : ''}
+        onConfirm={() => void confirmUseAdvance()} onCancel={() => setAdvanceUse(null)} />
+
       {/* Money and cargo at a glance */}
       <section className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Amount owed" tone={totalOutstanding.length ? 'danger' : 'good'}>
@@ -552,7 +594,7 @@ function CustomerProfileContent({ customer, onNavigate }: { customer: Customer; 
             {customerPayments.map(payment => (
               <PaymentRow key={payment.id} payment={payment} tracking={payment.shipmentId ? shipmentById.get(payment.shipmentId)?.trackingNumber : payment.shipmentTrackingSnapshot}
                 onOpenShipment={payment.shipmentId ? () => onNavigate('shipment-detail', payment.shipmentId) : undefined}
-                onOpenReceipt={payment.shipmentId ? () => openDoc({ key: `rct-${payment.id}`, kind: 'receipt', number: payment.receiptNumber, detail: '', date: payment.date, shipmentId: payment.shipmentId, paymentId: payment.id }) : undefined}
+                onOpenReceipt={payment.shipmentId || payment.kind === 'ADVANCE' ? () => openDoc({ key: `rct-${payment.id}`, kind: 'receipt', number: payment.receiptNumber, detail: '', date: payment.date, shipmentId: payment.shipmentId, paymentId: payment.id }) : undefined}
                 loading={loadingDoc === `rct-${payment.id}`} />
             ))}
           </ul>
@@ -677,11 +719,11 @@ function PaymentRow({ payment, tracking, onOpenShipment, onOpenReceipt, loading 
         <div className="mt-0.5 text-xs text-slate-400">
           {payment.date} · {payment.method} · {onOpenShipment
             ? <button onClick={onOpenShipment} className="font-mono text-navy-700 hover:underline">{tracking}</button>
-            : <span className="font-mono" title="Shipment deleted — financial record retained">{tracking || '—'}</span>}
+            : <span className="font-mono" title={payment.kind === 'ADVANCE' ? undefined : 'Shipment deleted — financial record retained'}>{payment.kind === 'ADVANCE' ? 'Advance payment' : tracking || '—'}</span>}
         </div>
         {payment.note && <div className="mt-0.5 text-xs text-slate-500">{payment.note}</div>}
       </div>
-      <div className="font-bold tabular text-emerald-700">{formatAmount(payment.amount, payment.currency)}</div>
+      <div className="font-bold tabular text-emerald-700">{formatAmount(payment.amount, payment.currency)}{payment.receivedCurrency && payment.receivedCurrency !== payment.currency && <div className="text-right text-[11px] font-normal text-slate-400">{formatAmount(payment.receivedAmount ?? 0, payment.receivedCurrency)}</div>}</div>
       {onOpenReceipt && <button onClick={onOpenReceipt} disabled={loading} className="secondary-button min-h-11 px-3 text-xs">{loading ? 'Opening…' : 'Receipt'}</button>}
     </li>
   )

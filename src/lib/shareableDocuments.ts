@@ -1,6 +1,6 @@
 import type { StatementShipmentRow } from './pdf'
 import type { CargoExtraCharge, CombinedInvoice, CompanySettings, Customer, PackingAllocation, PackingBox, PackingList, PaymentRecord, Shipment } from '../types'
-import { pdfForUrl, releasePdfUrl, generateCombinedInvoicePDF, generateConsolidatedStatementPDF, generateCustomerStatementPDF, generateInvoicePDF, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
+import { pdfForUrl, releasePdfUrl, generateCombinedInvoicePDF, generateConsolidatedStatementPDF, generateCustomerStatementPDF, generateInvoicePDF, printAdvanceReceipt, printPackingList, printPaymentReceipt, printShipmentReceipt, printShippingLabel } from './pdf'
 import { blobFromObjectUrl } from './documentShare'
 import type { ShareableDocument } from './documentShare'
 import { SHARE_DOCUMENT_LABELS, shareFileName } from './documentShareText'
@@ -57,6 +57,11 @@ export function labelDocument(shipment: Shipment, customer: Customer | undefined
 export function paymentReceiptDocument(payment: PaymentRecord, shipment: Shipment, customer: Customer | undefined, settings: CompanySettings, payments: PaymentRecord[], charges: CargoExtraCharge[]): ShareableDocument {
   return { key: `rct-${payment.id}`, ...base('PAYMENT_RECEIPT', payment.receiptNumber, customer, shipment), shipmentId: shipment.id, paymentId: payment.id,
     build: () => fromViewUrl(() => printPaymentReceipt(payment, shipment, customer, settings, payments, charges, 'view')) }
+}
+
+export function advanceReceiptDocument(payment: PaymentRecord, customer: Customer, settings: CompanySettings): ShareableDocument {
+  return { key: `rct-${payment.id}`, ...base('PAYMENT_RECEIPT', payment.receiptNumber, customer), paymentId: payment.id,
+    build: () => fromViewUrl(() => printAdvanceReceipt(payment, customer, settings, 'view')) }
 }
 
 export function packingListDocument(list: PackingList, shipments: Shipment[], boxes: PackingBox[], allocations: PackingAllocation[], customers: Customer[], settings: CompanySettings): ShareableDocument {

@@ -90,6 +90,17 @@ export interface PaymentRecord {
   id: string
   receipt?: PaymentReceiptFile
   receiptNumber: string
+  /** ADVANCE: money received before any invoice needed it. FROM_ADVANCE: part of
+   *  an advance used on an invoice, so no new money. Missing means PAYMENT. */
+  kind?: 'PAYMENT' | 'ADVANCE' | 'FROM_ADVANCE'
+  /** Set on advances and on payments made in another currency than the invoice. */
+  customerId?: string
+  advancePaymentId?: string
+  /** What was handed over, when it differs from the amount taken off the invoice. */
+  receivedAmount?: number
+  receivedCurrency?: Currency
+  /** TZS for 1 USD, AED for 1 USD or TZS for 1 AED. */
+  receivedRate?: number
   /** Null once the shipment it was recorded against has been deleted via
    *  "Delete Shipment & Keep Financial Record" — the payment itself is
    *  never deleted, only detached. Fall back to shipmentTrackingSnapshot

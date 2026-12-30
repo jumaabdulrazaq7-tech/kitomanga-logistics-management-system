@@ -13,11 +13,12 @@ export interface LedgerEntry {
   date: string
   /** Invoice or receipt number. */
   reference: string
+  /** Empty for an advance, which belongs to no shipment. */
   shipmentId: string
   trackingNumber: string
   description: string
   currency: Currency
-  /** Amount billed to the customer. */
+  /** Amount billed to the customer, or advance money used up. */
   debit: number
   /** Amount the customer paid. */
   credit: number
@@ -61,7 +62,7 @@ const total = <T>(rows: T[], pick: (row: T) => number) => money(rows.reduce((sum
 export function ledgerEntriesByCustomer(shipments: Shipment[], payments: PaymentRecord[], extraCharges: CargoExtraCharge[]): Map<string, LedgerEntry[]> {
   const byCustomer = new Map<string, LedgerEntry[]>()
   const live = new Map(shipments.filter(shipment => !shipment.voidedAt).map(shipment => [shipment.id, shipment]))
-  const add = (shipment: Shipment, entry: Pick<LedgerEntry, 'kind' | 'date' | 'reference' | 'description' | 'currency' | 'debit' | 'credit'>) => {
+  const add = (shipment: Pick<Shipment, 'id' | 'customerId' | 'trackingNumber'>, entry: Pick<LedgerEntry, 'kind' | 'date' | 'reference' | 'description' | 'currency' | 'debit' | 'credit'>) => {
     const own = byCustomer.get(shipment.customerId) ?? []
     if (!own.length) byCustomer.set(shipment.customerId, own)
     own.push({ ...entry, date: entry.date.slice(0, 10), shipmentId: shipment.id, trackingNumber: shipment.trackingNumber })
@@ -82,9 +83,24 @@ export function ledgerEntriesByCustomer(shipments: Shipment[], payments: Payment
   }
   for (const payment of payments) {
     const shipment = payment.shipmentId ? live.get(payment.shipmentId) : undefined
-    if (!shipment || (payment.status && payment.status !== 'POSTED')) continue
+    if (payment.status && payment.status !== 'POSTED') continue
+    // An advance is credit the customer has before any invoice needs it.
+    if (payment.kind === 'ADVANCE' && payment.customerId) {
+      add({ id: '', customerId: payment.customerId, trackingNumber: '' }, {
+        kind: 'PAYMENT', date: payment.date, reference: payment.receiptNumber, description: `Advance received (${payment.method})`,
+        currency: payment.currency, debit: 0, credit: money(payment.amount),
+      })
+      continue
+    }
+    if (!shipment) continue
+    if (payment.kind === 'FROM_ADVANCE') {
+      add({ id: '', customerId: shipment.customerId, trackingNumber: '' }, {
+        kind: 'PAYMENT', date: payment.date, reference: payment.receiptNumber, description: `Advance used on ${shipment.invoiceNumber || shipment.trackingNumber}`,
+        currency: payment.receivedCurrency ?? payment.currency, debit: money(payment.receivedAmount ?? payment.amount), credit: 0,
+      })
+    }
     add(shipment, {
-      kind: 'PAYMENT', date: payment.date, reference: payment.receiptNumber, description: `Payment received (${payment.method})`,
+      kind: 'PAYMENT', date: payment.date, reference: payment.receiptNumber, description: payment.kind === 'FROM_ADVANCE' ? 'Paid from advance' : `Payment received (${payment.method})`,
       currency: payment.currency, debit: 0, credit: money(payment.amount),
     })
   }
@@ -109,7 +125,7 @@ export function currencyLedgers(entries: LedgerEntry[], { from, to }: DateRange 
       currency, opening, entries: inPeriod, closing: balance,
       invoiced: total(inPeriod.filter(entry => entry.kind === 'INVOICE'), entry => entry.debit),
       charges: total(inPeriod.filter(entry => entry.kind === 'CHARGE'), entry => entry.debit),
-      paid: total(inPeriod, entry => entry.credit),
+      paid: total(inPeriod.filter(entry => entry.kind === 'PAYMENT'), entry => entry.credit - entry.debit),
     }]
   })
 }
@@ -118,7 +134,7 @@ export function currencyLedgers(entries: LedgerEntry[], { from, to }: DateRange 
 export function openInvoices(entries: LedgerEntry[], to?: string): OpenInvoice[] {
   const byShipment = new Map<string, OpenInvoice>()
   for (const entry of entries) {
-    if (to && entry.date > to) continue
+    if (!entry.shipmentId || (to && entry.date > to)) continue
     const row = byShipment.get(entry.shipmentId) ?? {
       shipmentId: entry.shipmentId, trackingNumber: entry.trackingNumber, invoiceNumber: '', date: entry.date,
       currency: entry.currency, billed: 0, paid: 0, balance: 0,

@@ -58,7 +58,8 @@ export default function Accounts({ onNavigate }: { onNavigate: (screen: Screen, 
     const names = new Map(customers.map(row => [row.id, row.company || row.name]))
     const byShipment = new Map(shipments.map(shipment => [shipment.id, names.get(shipment.customerId)]))
     const shipmentOf = new Map([...payments.map(payment => [payment.id, payment.shipmentId] as const), ...extraCharges.map(charge => [charge.id, charge.shipmentId] as const)])
-    return (entry: JournalEntry) => byShipment.get(shipmentOf.get(entry.referenceId) ?? entry.referenceId)
+    const payer = new Map(payments.filter(payment => payment.customerId).map(payment => [payment.id, names.get(payment.customerId!)]))
+    return (entry: JournalEntry) => payer.get(entry.referenceId) ?? byShipment.get(shipmentOf.get(entry.referenceId) ?? entry.referenceId)
   }, [customers, shipments, payments, extraCharges])
   const books = useMemo(() => canSeeBooks
     ? bookAccounts({ accounts, entries: journalEntries, lines: journalLines }, { currency, exchangeRates, policy: settings.exchangeRatePolicy }, { from, to }, customerOf)

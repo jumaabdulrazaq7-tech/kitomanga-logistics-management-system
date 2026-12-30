@@ -1150,6 +1150,70 @@ try {
     await ai.context().close()
   })
 
+  await step('documents, payment photos and advances from ChatGPT or Claude open in the app', async () => {
+    const { page: desk } = await newPage({ width: 1280, height: 900 })
+    await desk.goto(`http://localhost:${PORT}/`)
+    await desk.fill('#login-identifier', ADMIN_EMAIL)
+    await desk.fill('#login-password', 'Demo-Passw0rd!')
+    await desk.click('button[type=submit]')
+    await desk.locator('aside').waitFor()
+    // A new customer with one USD invoice of 100, paid partly in TZS, and an advance of USD 30.
+    const made = await backend.seed(async () => {
+      const [customer] = await backend.q(`insert into public.customers (id, name, company, phone, email, address, city, created_at, updated_at) values (gen_random_uuid(), 'Demo Advance', 'Demo Advance', '+255 700 000 008', '', '', '', current_date::text, current_date::text) returning id`)
+      const shipment = { status: 'RECEIVED', shipmentType: 'Air Cargo', cargoCategory: 'General Cargo', serviceType: 'Air Cargo', customerId: customer.id, origin: 'Dubai', destination: 'Tanzania', destinationCity: 'Mwanza', description: 'Demo boxes', weightKg: 10, volumeCbm: 0, pcs: 2,
+        shippingRate: 'USD 10 / KG', baseRate: 100, otherCharges: 0, discount: 0, totalAmount: 100, currency: 'USD', customerNameSnapshot: 'Demo Advance', customerPhoneSnapshot: '', customerEmailSnapshot: '', pricingUnit: 'KG', standardRateUsd: 10, appliedRateUsd: 10, rateOverridden: false,
+        baseAmountUsd: 100, usdToTzsRateUsed: 2600, usdToAedRateUsed: 3.6725, selectedExchangeRate: 1, exchangeRateDate: null, invoiceCurrency: 'USD', invoiceAmount: 100, createdBy: ADMIN_EMAIL }
+      const [cargo] = await backend.q(`select public.create_shipment(gen_random_uuid(), $1::jsonb, '[{"itemNumber":1,"description":"Demo boxes","quantity":2,"unit":"BOX","sortOrder":0,"chargeBasis":"MEASUREMENT"}]', true) as r`, [JSON.stringify(shipment)])
+      const [paid] = await backend.q(`select public.receive_payment($1, null, 'USD', 104000, 'TZS', 2600, false, 'M-Pesa', current_date, null, gen_random_uuid()) as r`, [customer.id])
+      const [advance] = await backend.q(`select public.receive_payment($1, array['none'], 'USD', 30, 'USD', null, true, 'Cash', current_date, null, gen_random_uuid()) as r`, [customer.id])
+      const [joint] = await backend.q(`select public.create_combined_invoice($1, 'USD', null, current_date, null, null, gen_random_uuid()) as r`, [customer.id])
+      const links = {}
+      for (const [name, kind, id] of [['invoice', 'INVOICE', cargo.r.shipment.id], ['grn', 'GRN', cargo.r.shipment.id], ['receipt', 'RECEIPT', paid.r.allocations[0].payment.id], ['advance', 'RECEIPT', advance.r.advance.id], ['combined', 'COMBINED_INVOICE', joint.r.id], ['statement', 'STATEMENT', customer.id]]) {
+        links[name] = (await backend.q('select public.create_live_document_share($1, $2) as r', [kind, id]))[0].r.token
+      }
+      return { links, receipt: paid.r.allocations[0].payment.receipt_number }
+    })
+    const { context: guest, page: visitor } = await newPage({ width: 390, height: 844 })
+    for (const [name, token] of Object.entries(made.links)) {
+      await visitor.goto(`http://localhost:${PORT}/?document=${token}`)
+      const [download] = await Promise.all([visitor.waitForEvent('download'), visitor.getByRole('link', { name: 'Download PDF' }).click()])
+      const file = path.join(outDir, `ai-${name}.pdf`)
+      await download.saveAs(file)
+      if (fs.statSync(file).size < 2000 || !fs.readFileSync(file).subarray(0, 4).equals(Buffer.from('%PDF'))) throw new Error(`${name} is not a PDF`)
+    }
+    await guest.close()
+
+    await desk.setViewportSize({ width: 390, height: 844 })
+    await desk.goto(`http://localhost:${PORT}/?attach=${made.receipt}`)
+    await desk.getByRole('heading', { name: 'Attach a payment photo' }).waitFor()
+    await desk.getByTestId('payment-receipt-input').setInputFiles({ name: 'slip.jpg', mimeType: 'image/jpeg', buffer: jpg })
+    await shot(desk, '26a-attach-photo-phone')
+    await desk.getByRole('button', { name: 'Save photo' }).click()
+    await desk.getByText('The photo is saved.').waitFor()
+    const [stored] = await backend.q(`select count(*)::int as n from public.payment_attachments a join public.payment_records p on p.id = a.payment_id where p.receipt_number = $1`, [made.receipt])
+    if (stored.n !== 1) throw new Error('photo not linked to the payment')
+
+    await desk.setViewportSize({ width: 1280, height: 900 })
+    await desk.goto(`http://localhost:${PORT}/`)
+    await desk.locator('aside').getByRole('button', { name: 'Sales' }).click()
+    await desk.locator('aside').getByRole('button', { name: 'Customers', exact: true }).click()
+    await desk.locator('main').getByRole('button', { name: 'Demo Advance' }).first().click()
+    const advances = desk.getByTestId('customer-advances')
+    await advances.getByText('$ 30.00').waitFor()
+    await shot(desk, '26b-customer-advance')
+    await advances.getByRole('button', { name: 'Use advance' }).click()
+    await desk.getByRole('alertdialog').getByRole('button', { name: 'Use advance' }).click()
+    await desk.getByText('Advance used on unpaid invoices.').waitFor()
+    await advances.waitFor({ state: 'detached' })
+    const [left] = await backend.q(`select amount_paid::numeric as paid from public.shipments where customer_name_snapshot = 'Demo Advance'`)
+    if (Number(left.paid) !== 70) throw new Error(`paid ${left.paid}`)
+    await desk.locator('aside').getByRole('button', { name: 'Finance' }).click()
+    await desk.locator('aside').getByRole('button', { name: 'Payments', exact: true }).click()
+    await desk.getByText('Advance payment').first().waitFor()
+    await shot(desk, '26c-payments-advance')
+    await desk.context().close()
+  })
+
   const { page: loginMobile } = await newPage({ width: 390, height: 844 })
   await step('login page fits a phone screen', async () => {
     await loginMobile.goto(`http://localhost:${PORT}/`)

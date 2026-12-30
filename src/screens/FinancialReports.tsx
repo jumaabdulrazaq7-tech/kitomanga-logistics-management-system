@@ -106,7 +106,7 @@ export default function FinancialReports() {
     return accountId ? rows.filter(row => row.account.id === accountId) : rows
   }, [displayDataset, scopedEntries, scopedEntryIds, accountId])
   const scopedPayments = useMemo(() => payments.filter(payment =>
-    (payment.status === 'POSTED' || payment.status === undefined) && (!from || payment.date >= from) && (!to || payment.date <= to)
+    (payment.status === 'POSTED' || payment.status === undefined) && payment.kind !== 'FROM_ADVANCE' && (!from || payment.date >= from) && (!to || payment.date <= to)
     && (!paymentMethod || payment.method === paymentMethod)
   ), [payments, from, to, paymentMethod])
   const scopedExpenses = useMemo(() => expenses.filter(expense => expense.status !== 'VOIDED' && (!from || expense.date >= from) && (!to || expense.date <= to)), [expenses, from, to])

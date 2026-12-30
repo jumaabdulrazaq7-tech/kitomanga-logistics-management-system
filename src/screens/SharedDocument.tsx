@@ -9,7 +9,7 @@ interface Loaded { url: string; fileName: string; number: string; type: ShareDoc
 
 /**
  * Public page for a shared document link (<app>/?document=<token>). The
- * shared-document Edge Function checks the token and returns only that PDF;
+ * shared-document Edge Function checks the token and returns only that document;
  * no sign-in, Storage path or Storage URL is involved.
  */
 export default function SharedDocument({ token }: { token: string }) {
@@ -35,6 +35,14 @@ export default function SharedDocument({ token }: { token: string }) {
         if (!response.ok) {
           const payload = await response.json().catch(() => null) as { error?: string } | null
           if (!cancelled) setError(payload?.error || 'This document could not be opened.')
+          return
+        }
+        if (response.headers.get('Content-Type')?.includes('application/json')) {
+          // Shared by ChatGPT or Claude: the facts come instead of a file, and the PDF is drawn here.
+          const share = await response.json()
+          const { sharedDocumentPdf } = await import('../lib/sharedDocumentPdf')
+          objectUrl = await sharedDocumentPdf(share.payload)
+          if (!cancelled) setDoc({ url: objectUrl, fileName: share.fileName, number: share.number, type: share.type, expiresAt: share.expiresAt, companyName: share.companyName })
           return
         }
         const blob = await response.blob()
